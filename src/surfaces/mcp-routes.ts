@@ -703,6 +703,8 @@ async function handleRevoke(deps: McpRoutesDependencies, req: IncomingMessage, r
 }
 
 const JSONRPC_PARSE_ERROR = -32700;
+/** The code the official SDK server answers a request that carries no session id with. */
+const JSONRPC_SESSION_REQUIRED = -32000;
 const JSONRPC_METHOD_NOT_FOUND = -32601;
 const JSONRPC_INVALID_PARAMS = -32602;
 
@@ -787,8 +789,49 @@ async function handleMcpTransport(deps: McpRoutesDependencies, req: IncomingMess
     return;
   }
 
+  // No `Mcp-Session-Id` at all is a caller that has not initialized yet, not one
+  // whose session was lost. A client probing for the stateless protocol sends
+  // `server/discover` this way and falls back to `initialize` on a `400`, but
+  // gives up on a `401`, which says its credential is bad. The bearer is still
+  // checked first, so without a good one this is the same challenge as before.
+  if (sessionIdFrom(req) === undefined) {
+    const bearer = bearerFrom(req);
+    if (!bearer) {
+      unauthorized(res, deps.origin, declarationIdValue, 'no bearer token presented');
+      return;
+    }
+    const verified = await deps.authorization.establishMcpSession(bearer, resource);
+    if (!verified.ok) {
+      unauthorized(res, deps.origin, declarationIdValue, verified.error.summary);
+      return;
+    }
+    sendNoStoreJson(res, 400, jsonRpcError(rpcId, JSONRPC_SESSION_REQUIRED, 'Mcp-Session-Id header is required — initialize first'));
+    return;
+  }
+
+  // Every request carries the bearer; the session id authenticates nothing.
+  const bearer = bearerFrom(req);
+  if (!bearer) {
+    unauthorized(res, deps.origin, declarationIdValue, 'no bearer token presented');
+    return;
+  }
   const session = await resolveLiveSession(deps, req, res, declarationIdValue);
   if (!session) return; // response already sent
+
+  // Audience is the session's own resource, not the path: a session crossed to
+  // another repository's path is S14.2's authorization result, below, and a
+  // path-audience check would turn it into a transport refusal.
+  const presented = await deps.authorization.establishMcpSession(bearer, `/mcp/${session.repositoryBinding}` as McpResourceUri);
+  if (!presented.ok) {
+    // A store that cannot answer says nothing about the credential.
+    if (presented.error.code === 'store-failed') sendNoStoreJson(res, 503, { error: 'store-failed' });
+    else unauthorized(res, deps.origin, declarationIdValue, presented.error.summary);
+    return;
+  }
+  if (presented.value.actorRef.grantId !== session.actorRef.grantId) {
+    unauthorized(res, deps.origin, declarationIdValue, 'this MCP session was not minted under the presented bearer token');
+    return;
+  }
 
   // S14.2: a session established for one repository must not reach another
   // just because the same `Mcp-Session-Id` is replayed against a different
