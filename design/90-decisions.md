@@ -2541,6 +2541,14 @@ Chosen: A request with no session header other than `initialize` verifies the be
 Rejected: **Answer `server/discover` alone** — a method-name special case that the next pre-`initialize` method would miss. **`400` without verifying the bearer** — a client with an expired token would lose the challenge that sends it to re-authorize. **Implement `server/discover`** — adopts the newer protocol, far more than a connection failure asks for. **`404` for an unknown session id while here** — the transport specification's status for a terminated session, but `20-contract.md` fixes `401` for a session lost to a restart, and nothing observed fails on it.
 Reversibility: expensive — clients branch on the status.
 
+---
+
+### 2026-12-26 — Every MCP `POST` verifies the bearer, against the session's resource
+Context: only `initialize` and the `GET` stream verified the bearer. Every other `POST` was authorised by `Mcp-Session-Id` alone, against the route table's "bearer, audience-checked against the path".
+Chosen: every `POST` requires a live bearer of the grant that minted the session. The audience is the session's bound resource, so a session crossed to another repository's path still answers with S14.2's `authorization` result. A client that sends the bearer only at `initialize` is now refused. The stdio proxy holds one static `SZG_BEARER_TOKEN` and cannot refresh it, so its calls fail once that token expires (one hour by default, `MCP_ACCESS_TOKEN_TTL_SECONDS`) until it is restarted with a new one.
+Rejected: **Audience-check against the request path** — it turns S14.2's result into a `401`. **Compare the token with the one that initialized the session** — a refresh would end every session.
+Reversibility: cheap
+
 ## Open
 <Things noticed mid-slice that were deliberately not acted on. Move them out or delete them; do not let this section rot.>
 
