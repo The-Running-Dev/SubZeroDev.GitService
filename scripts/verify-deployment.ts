@@ -117,10 +117,10 @@ async function mcpInitialize(baseUrl: string, declarationId: string, bearerToken
   };
 }
 
-async function mcpCall(baseUrl: string, declarationId: string, sessionId: string, method: string, params: unknown, fetchImpl: typeof fetch): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
+async function mcpCall(baseUrl: string, declarationId: string, bearerToken: string, sessionId: string, method: string, params: unknown, fetchImpl: typeof fetch): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
   const response = await fetchImpl(`${baseUrl}/mcp/${declarationId}`, {
     method: 'POST',
-    headers: { 'Mcp-Session-Id': sessionId, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${bearerToken}`, 'Mcp-Session-Id': sessionId, 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 2, method, params }),
   });
   return { status: response.status, body: (await response.json().catch(() => ({}))) as Record<string, unknown> };
@@ -158,14 +158,14 @@ export async function verifyDeployment(options: VerifyDeploymentOptions): Promis
     throw new Error(`initialize returned ${init.status} with no session — the target is not reachable enough to classify`);
   }
 
-  const list = await mcpCall(options.baseUrl, options.declarationId, init.sessionId, 'tools/list', {}, fetchImpl);
+  const list = await mcpCall(options.baseUrl, options.declarationId, options.bearerToken, init.sessionId, 'tools/list', {}, fetchImpl);
   const tools = (list.body.result as { tools?: readonly { name?: string }[] } | undefined)?.tools ?? [];
   const toolNames = tools.map((t) => t.name).filter((n): n is string => typeof n === 'string');
   if (!toolNames.includes(expectedTool)) {
     return { kind: 'unexpected-profile-or-catalog', detail: `'${expectedTool}' is absent from tools/list; catalogue carries: ${toolNames.join(', ') || '(none)'}` };
   }
 
-  const call = await mcpCall(options.baseUrl, options.declarationId, init.sessionId, 'tools/call', { name: expectedTool, arguments: {} }, fetchImpl);
+  const call = await mcpCall(options.baseUrl, options.declarationId, options.bearerToken, init.sessionId, 'tools/call', { name: expectedTool, arguments: {} }, fetchImpl);
   const result = call.body.result as { isError?: boolean; content?: readonly { text?: string }[] } | undefined;
   if (result?.isError) {
     const text = result.content?.[0]?.text ?? '(no detail)';

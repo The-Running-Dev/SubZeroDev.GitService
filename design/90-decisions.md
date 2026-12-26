@@ -2541,6 +2541,20 @@ Reversibility: cheap for the form and the metadata; expensive for the loopback r
 
 ---
 
+### 2026-12-26 — A `POST` with a good bearer and no `Mcp-Session-Id` is answered `400`, not `401`
+Context: A client that negotiates the protocol version first sends `server/discover` with its bearer and no session, before `initialize`. The transport answered every sessionless method with `401 invalid_token`, which such a client takes as a rejected credential rather than an unsupported method. Observed against a harness driving `handleMcpRoute`: the TypeScript SDK client in `auto` negotiation mode and the C# SDK clients 2.2.0 and 2.5.0 with default options all failed to connect; the TypeScript 1.x client, which does not probe, connected.
+Chosen: A request with no session header other than `initialize` verifies the bearer with `establishMcpSession`, keeping no session, then answers `400` with `-32000`, the status the 2025-06-18 Streamable HTTP transport gives for a missing session id and the code the official SDK server uses. A missing or rejected bearer is the same `401` challenge as before, so **E8** holds. An unknown or closed session id is unchanged at `401`, and so is the `GET` stream.
+Rejected: **Answer `server/discover` alone** — a method-name special case that the next pre-`initialize` method would miss. **`400` without verifying the bearer** — a client with an expired token would lose the challenge that sends it to re-authorize. **Implement `server/discover`** — adopts the newer protocol, far more than a connection failure asks for. **`404` for an unknown session id while here** — the transport specification's status for a terminated session, but `20-contract.md` fixes `401` for a session lost to a restart, and nothing observed fails on it.
+Reversibility: expensive — clients branch on the status.
+
+---
+
+### 2026-12-26 — Every MCP `POST` verifies the bearer, against the session's resource
+Context: only `initialize` and the `GET` stream verified the bearer. Every other `POST` was authorised by `Mcp-Session-Id` alone, against the route table's "bearer, audience-checked against the path".
+Chosen: every `POST` requires a live bearer of the grant that minted the session. The audience is the session's bound resource, so a session crossed to another repository's path still answers with S14.2's `authorization` result. A client that sends the bearer only at `initialize` is now refused. The stdio proxy holds one static `SZG_BEARER_TOKEN` and cannot refresh it, so its calls fail once that token expires (one hour by default, `MCP_ACCESS_TOKEN_TTL_SECONDS`) until it is restarted with a new one.
+Rejected: **Audience-check against the request path** — it turns S14.2's result into a `401`. **Compare the token with the one that initialized the session** — a refresh would end every session.
+Reversibility: cheap
+
 ## Open
 <Things noticed mid-slice that were deliberately not acted on. Move them out or delete them; do not let this section rot.>
 

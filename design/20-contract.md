@@ -2752,7 +2752,7 @@ interface AuthorizationServerMetadata {
 | `/oauth/authorize` | `GET`, `POST` | `GET` none (renders the consent form); `POST` operator console cookie and CSRF, the token from `X-CSRF-Token` or the form's `csrf_token` field | The approval step; issues a short-lived, process-local authorization code bound to a PKCE `code_challenge` (S256) and the `resource` being granted. Ephemeral — a restart mid-flow means starting over, not a re-authorization of an already-connected client |
 | `/oauth/token` | `POST` | none (PKCE substitutes for a client secret) | `authorization_code` grant (with `code_verifier`) calls `issueMcpGrant`; `refresh_token` grant calls `refresh` |
 | `/oauth/revoke` | `POST` | none — the token in the form body is its own credential | Revokes the presented token via `revokeBearerToken` (RFC 7009) |
-| `/mcp/{declarationId}` | `POST` | bearer, audience-checked against the path | The MCP JSON-RPC transport: `initialize`, `tools/list`, `tools/call`, and JSON-RPC notifications |
+| `/mcp/{declarationId}` | `POST` | bearer, audience-checked against the path (after `initialize`, against the session's resource) | The MCP JSON-RPC transport: `initialize`, `tools/list`, `tools/call`, and JSON-RPC notifications |
 | `/mcp/{declarationId}` | `GET` | bearer, audience-checked against the path, and the `Mcp-Session-Id` of a live session minted under that bearer's grant | The Streamable HTTP server-to-client stream (`text/event-stream`). Carries `notifications/tools/list_changed` and nothing else |
 
 **The consent form is submitted by the browser itself, which sets no header.** So `GET
@@ -2763,6 +2763,14 @@ that directive to the `302` that answers the form. The page shows the host and a
 will be sent to, as parsed. A callback whose host a CSP source cannot name (an IPv6 literal, or a
 host with `_` in it) gets its scheme in `form-action` instead. The `resource` parameter may be `/mcp/{declarationId}` or the same as a full URL on
 `PUBLIC_ORIGIN`; the short form is what is stored, and any other origin is refused.
+
+**Every `POST` carries the bearer, not only `initialize`.** `Mcp-Session-Id` names a session and
+authenticates nothing. A `POST` other than `initialize` is refused with the `401` challenge below when
+the bearer is absent or fails `establishMcpSession`, or when the session was minted under a different
+grant than the bearer's, so an expired or individually revoked access token stops working at once and
+a refreshed token of the same grant keeps the session. The audience is checked against the resource the
+session is bound to: a bearer and session that are good for one repository, sent to another's path, get
+S14.2's `authorization` result rather than a `401`. A bearer the store cannot check is `503`.
 
 **A body carrying no `id` member is a JSON-RPC notification, and is answered `202 Accepted` with no
 body.** Two things about that are load-bearing and neither is recoverable from the tree.
@@ -2780,6 +2788,13 @@ A notification is not an exemption from either, and accepting one before them wo
 `id` an unauthenticated 2xx entrypoint on a route that exposes repository state — **E8**. `initialize`
 is a request and never a notification: one arriving without an `id` is accepted and dropped rather
 than minting a session whose result has no `id` to answer. See `design/90-decisions.md`, 2026-08-31.
+
+**A `POST` carrying no `Mcp-Session-Id` header, other than `initialize`, is answered `400` when its
+bearer is good for this resource**, with JSON-RPC error `-32000` and no session minted. Without a good
+bearer it is the `401` challenge below. The split is what lets a client that probes for a newer
+protocol with `server/discover` fall back to `initialize`: it reads a `400` as "not spoken here" and a
+`401` as a rejected credential, and stops. A session id that names no live session is still the `401`.
+See `design/90-decisions.md`, 2026-12-26.
 
 **The `GET` stream is how a held session hears that its tool list changed.** `initialize` advertises
 `capabilities.tools.listChanged: true`, and the service sends `notifications/tools/list_changed` on
