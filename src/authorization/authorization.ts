@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { applyStoreBusyTimeout } from '../shared/store-busy.ts';
 import { ok, err, type Outcome } from '../shared/outcome.ts';
 import type { ClientId, DeclarationId, Generation, GrantId, IsoUtcTimestamp, McpResourceUri, SaltedHash, SessionId, Subject, TokenId } from '../shared/brands.ts';
-import type { BearerToken, HttpsUrl } from '../shared/brands.ts';
+import type { BearerToken } from '../shared/brands.ts';
 import type { ActorRef } from '../shared/actor.ts';
 import type { Session } from '../shared/session.ts';
 import type { Clock } from '../clock/clock.ts';
@@ -150,7 +150,7 @@ interface TokenRow {
 function toClient(row: ClientRow): OAuthClient {
   return {
     clientId: row.client_id as ClientId,
-    redirectUris: JSON.parse(row.redirect_uris) as readonly HttpsUrl[],
+    redirectUris: JSON.parse(row.redirect_uris) as readonly string[],
     registeredAt: row.registered_at as IsoUtcTimestamp,
     revokedAt: row.revoked_at as IsoUtcTimestamp | null,
   };
@@ -240,6 +240,42 @@ function withDb<T>(volumeRoot: string, fn: (db: DatabaseSync) => T): Outcome<T, 
  */
 export { expandScopes } from '../contract/capabilities.ts';
 
+/** RFC 8252 §7.3 — the hosts an installed client may name over plain `http`, because the redirect never leaves the machine. */
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', '[::1]', 'localhost']);
+
+function loopbackRedirect(uri: string): URL | null {
+  if (!URL.canParse(uri) || uri.includes('#')) return null;
+  const url = new URL(uri);
+  if (url.protocol !== 'http:' || !LOOPBACK_HOSTS.has(url.hostname) || url.username !== '' || url.password !== '') return null;
+  return url;
+}
+
+/**
+ * `URL` drops tabs and newlines and reads `a@b` as a user at host `b`, so a URI
+ * carrying either reads as one address and redirects to another. Refused.
+ */
+function isAllowedRedirectUri(uri: string): boolean {
+  if (/[\u0000-\u0020\u007f-\u009f]/.test(uri) || !URL.canParse(uri)) return false;
+  const url = new URL(uri);
+  if (url.username !== '' || url.password !== '') return false;
+  return url.protocol === 'https:' || loopbackRedirect(uri) !== null;
+}
+
+/**
+ * Whether `presented` is one of a client's registered redirect URIs. The match
+ * is exact, except that a loopback callback may use any port (RFC 8252 §7.3):
+ * an installed client takes whichever one is free when it starts.
+ */
+export function matchesRedirectUri(registered: readonly string[], presented: string): boolean {
+  if (registered.includes(presented)) return true;
+  const wanted = loopbackRedirect(presented);
+  if (!wanted) return false;
+  return registered.some((uri) => {
+    const known = loopbackRedirect(uri);
+    return known !== null && known.hostname === wanted.hostname && known.pathname === wanted.pathname && known.search === wanted.search;
+  });
+}
+
 export function createAuthorization(deps: AuthorizationDependencies): Authorization {
   const tokenDays = deps.tokenDays ?? TOKEN_RETENTION_DAYS_DEFAULT;
   const revokedGrantDays = deps.revokedGrantDays ?? REVOKED_GRANT_RETENTION_DAYS_DEFAULT;
@@ -261,17 +297,11 @@ export function createAuthorization(deps: AuthorizationDependencies): Authorizat
   return {
     async registerClient(request: ClientRegistrationRequest): Promise<Outcome<OAuthClient, AuthorizationError>> {
       const findings: { readonly path: string; readonly rule: string; readonly message: string }[] = request.redirectUris
-        .filter((uri) => {
-          try {
-            return new URL(uri).protocol !== 'https:';
-          } catch {
-            return true;
-          }
-        })
-        .map((uri) => ({ path: 'redirectUris', rule: 'https-only', message: uri as string }));
+        .filter((uri) => !isAllowedRedirectUri(uri))
+        .map((uri) => ({ path: 'redirectUris', rule: 'https-or-loopback', message: uri }));
       if (request.redirectUris.length === 0) findings.push({ path: 'redirectUris', rule: 'non-empty', message: '' });
       if (findings.length > 0) {
-        return err(authorizationError({ code: 'registration-invalid', findings }, 'client registration rejected: redirect URIs must be non-empty and https-only'));
+        return err(authorizationError({ code: 'registration-invalid', findings }, 'client registration rejected: redirect URIs must be non-empty, and https or an http loopback address'));
       }
 
       const clientId = randomUUID() as ClientId;

@@ -12,11 +12,11 @@ import {
 } from '../shared/brands.ts';
 import type { Session } from '../shared/session.ts';
 import type { McpScope } from '../contract/capabilities.ts';
-import type { Authorization } from '../authorization/authorization.ts';
+import { matchesRedirectUri, type Authorization } from '../authorization/authorization.ts';
 import type { Declarations } from '../declarations/declarations.ts';
 import type { DispatchPipeline } from '../dispatch/dispatch-pipeline.ts';
 import { authorization as authorizationResult, isError } from '../result/envelope.ts';
-import { requireSession, csrfOk, type ConsoleAuthDependencies } from './console-auth-routes.ts';
+import { requireSession, csrfOk, csrfCookieValue, type ConsoleAuthDependencies } from './console-auth-routes.ts';
 import { readBoundedBody, readJsonBody, sendJson } from './http-json.ts';
 
 const SUPPORTED_SCOPES: readonly McpScope[] = ['read', 'write', 'raw', 'schedule'];
@@ -168,12 +168,12 @@ function sendAccepted(res: ServerResponse): void {
   res.end();
 }
 
-function sendHtml(res: ServerResponse, status: number, body: string): void {
+function sendHtml(res: ServerResponse, status: number, body: string, redirectSource?: string): void {
   res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
     'Cache-Control': 'no-store',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${redirectSource ? ` ${redirectSource}` : ''}; base-uri 'none'; frame-ancestors 'none'`,
   });
   res.end(body);
 }
@@ -383,6 +383,31 @@ function toolResultStatus(kind: string): number {
   return 500;
 }
 
+/** `origin` in the form a client's own URL parser gives it, with no trailing slash. */
+function publicBase(origin: string): string {
+  return new URL(origin).href.replace(/\/+$/, '');
+}
+
+/**
+ * The resource a client named: `/mcp/{declarationId}`, or the same as a full
+ * URL on this deployment's own origin, which is what RFC 8707 and the official
+ * SDK send. Either is stored in the short form; any other origin is refused.
+ */
+function resourceFromParameter(origin: string, raw: string): ReturnType<typeof mcpResourceUri> {
+  const prefix = `${publicBase(origin)}/`;
+  return mcpResourceUri(raw.startsWith(prefix) ? raw.slice(prefix.length - 1) : raw);
+}
+
+/**
+ * The consent form's `302` leaves for the client's callback, and a browser
+ * holds that redirect to `form-action` too. A CSP source cannot name an IPv6
+ * literal or an unusual host, so those fall back to the scheme.
+ */
+function formActionSource(redirectUri: string): string {
+  const url = new URL(redirectUri);
+  return /^[a-z0-9.-]+$/.test(url.hostname) ? url.origin : url.protocol;
+}
+
 async function handleWellKnown(deps: McpRoutesDependencies, req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
   const resourceMatch = /^\/\.well-known\/oauth-protected-resource\/mcp\/([^/]+)$/.exec(url.pathname);
   if (resourceMatch) {
@@ -396,7 +421,7 @@ async function handleWellKnown(deps: McpRoutesDependencies, req: IncomingMessage
       return true;
     }
     sendNoStoreJson(res, 200, {
-      resource: `/mcp/${idResult.value}`,
+      resource: `${publicBase(deps.origin)}/mcp/${idResult.value}`,
       authorization_servers: [deps.origin],
       scopes_supported: SUPPORTED_SCOPES,
       bearer_methods_supported: ['header'],
@@ -458,15 +483,17 @@ async function handleRegister(deps: McpRoutesDependencies, req: IncomingMessage,
   });
 }
 
-function authorizationForm(requestId: string, pending: PendingAuthorization, error?: string): string {
+function authorizationForm(requestId: string, pending: PendingAuthorization, csrfToken: string | null): string {
   return (
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<title>Authorize MCP client</title>` +
     `<style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem;line-height:1.5}button{padding:.65rem 1rem;font:inherit}.warning{color:#9b1c1c}</style>` +
     `<main><h1>Authorize MCP client</h1>` +
     `<p>A client is requesting <strong>${escapeHtml(pending.scopes.join(', '))}</strong> access to <strong>${escapeHtml(pending.declarationId)}</strong>.</p>` +
-    (error ? `<p class="warning">${escapeHtml(error)}</p>` : '') +
+    `<p>Approving sends the grant to <strong>${escapeHtml(new URL(pending.redirectUri).host)}</strong> (<code>${escapeHtml(new URL(pending.redirectUri).href)}</code>).</p>` +
+    (csrfToken ? '' : `<p class="warning">Sign in to the console, then reload this page.</p>`) +
     `<form method="post" action="/oauth/authorize"><input type="hidden" name="request_id" value="${escapeHtml(requestId)}"><input type="hidden" name="action" value="approve">` +
+    `<input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken ?? '')}">` +
     `<button type="submit">Authorize</button></form>` +
     `<p>Only continue if you started this connection in a client you trust.</p></main></html>`
   );
@@ -499,7 +526,7 @@ async function handleAuthorize(deps: McpRoutesDependencies, req: IncomingMessage
       sendHtml(res, 400, '<!doctype html><title>Authorization error</title><p>A resource parameter naming /mcp/{declarationId} is required.</p>');
       return;
     }
-    const resourceResult = mcpResourceUri(resourceRaw);
+    const resourceResult = resourceFromParameter(deps.origin, resourceRaw);
     if (!resourceResult.ok || scopeParam.some((s) => !SUPPORTED_SCOPES.includes(s as McpScope))) {
       sendHtml(res, 400, '<!doctype html><title>Authorization error</title><p>Invalid resource or scope.</p>');
       return;
@@ -512,7 +539,7 @@ async function handleAuthorize(deps: McpRoutesDependencies, req: IncomingMessage
     }
 
     const client = await deps.authorization.getClient(clientId as ClientId);
-    if (!client || client.revokedAt !== null || !(client.redirectUris as readonly string[]).includes(redirectUri)) {
+    if (!client || client.revokedAt !== null || !matchesRedirectUri(client.redirectUris, redirectUri)) {
       sendHtml(res, 400, '<!doctype html><title>Authorization error</title><p>redirect_uri is not registered for this client.</p>');
       return;
     }
@@ -529,7 +556,7 @@ async function handleAuthorize(deps: McpRoutesDependencies, req: IncomingMessage
       expiresAt: Date.now() + AUTHORIZATION_REQUEST_TTL_MS,
     };
     deps.mcpState.pendingAuthorizations.set(requestId, pending);
-    sendHtml(res, 200, authorizationForm(requestId, pending));
+    sendHtml(res, 200, authorizationForm(requestId, pending, csrfCookieValue(req)), formActionSource(redirectUri));
     return;
   }
 
@@ -540,12 +567,11 @@ async function handleAuthorize(deps: McpRoutesDependencies, req: IncomingMessage
 
   const operatorSession = await requireSession(deps, req, res);
   if (!operatorSession) return;
-  if (!csrfOk(req)) {
+  const form = await readFormBody(req);
+  if (!csrfOk(req, form?.get('csrf_token') ?? undefined)) {
     sendNoStoreJson(res, 403, { error: 'csrf-check-failed' });
     return;
   }
-
-  const form = await readFormBody(req);
   if (!form) {
     sendNoStoreJson(res, 400, { error: 'invalid_request' });
     return;

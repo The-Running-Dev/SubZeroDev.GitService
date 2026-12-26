@@ -158,20 +158,27 @@ function originOk(req: IncomingMessage): boolean {
   }
 }
 
+/** The double-submit value this browser holds, for a server-rendered form to send back. */
+export function csrfCookieValue(req: IncomingMessage): string | null {
+  return parseCookies(req.headers.cookie)[CSRF_COOKIE] ?? null;
+}
+
 /**
  * Invariant E7 in full: every mutating cookie route needs an `Origin` check
  * and a double-submit token. Checked after the session itself, so a request
  * with no valid session answers `401` (an auth problem) rather than `403`
  * (a CSRF problem) — the two are different failures and the design gives
  * both a named response.
+ *
+ * `formToken` is for `POST /oauth/authorize` alone: a browser's own form
+ * submission cannot set a header, so that route reads the token from its body.
  */
-export function csrfOk(req: IncomingMessage): boolean {
+export function csrfOk(req: IncomingMessage, formToken?: string): boolean {
   if (!originOk(req)) return false;
 
-  const cookies = parseCookies(req.headers.cookie);
-  const csrfCookie = cookies[CSRF_COOKIE];
+  const csrfCookie = csrfCookieValue(req);
   const headerValue = req.headers['x-csrf-token'];
-  const presented = Array.isArray(headerValue) ? headerValue[0] : headerValue;
+  const presented = (Array.isArray(headerValue) ? headerValue[0] : headerValue) ?? formToken;
   if (!csrfCookie || !presented) return false;
   return timingSafeStringEqual(presented, csrfCookie);
 }

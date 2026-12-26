@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { writeBreakGlassToken } from '../src/operator-identity/operator-identity.ts';
 import { base32Decode, currentTotpCode } from '../src/operator-identity/totp.ts';
 import { pkce, registerClient, exchangeCodeForTokens } from '../src/surfaces/testing/oauth-test-flow.ts';
@@ -220,16 +222,23 @@ test('S18.12/S18.13/S18.10/S18.2/S31.4/S31.5/S32.1/S32.2/S32.3/S32.4/S33.2/S33.3
   // Registration and the token exchange below need no browser session (they
   // are unauthenticated per `mcp-routes.ts`), so both run as plain Node-side
   // calls through the same `oauth-test-flow.ts` helpers `mcp-routes.test.ts`
-  // uses, rather than a second copy of the request shapes driven through
-  // `page.evaluate`. Only the `/oauth/authorize` approval step below carries
-  // the operator's session cookie and stays in-page for that reason.
-  const CLIENT_REDIRECT_URI = 'https://client.invalid/callback';
+  // uses. The approval is a person's click on the consent page, with nothing
+  // scripted in between: the form's own submission has to pass the CSRF check,
+  // and the browser has to follow the redirect to a loopback callback that
+  // listens here, as an installed client's does, on a port it did not register.
+  const callbacks: URL[] = [];
+  const listener = createServer((req, res) => {
+    callbacks.push(new URL(req.url ?? '/', 'http://127.0.0.1'));
+    res.end('received');
+  });
+  await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  const CLIENT_REDIRECT_URI = `http://127.0.0.1:${(listener.address() as AddressInfo).port}/callback`;
   const { verifier, challenge } = pkce();
 
-  const client = await registerClient(E2E_BASE_URL, [CLIENT_REDIRECT_URI], 'S32 e2e client');
+  const client = await registerClient(E2E_BASE_URL, ['http://127.0.0.1/callback'], 'S32 e2e client');
   expect(client.client_id).toBeTruthy();
 
-  const authorizeUrl = new URL('/oauth/authorize', 'https://placeholder.invalid');
+  const authorizeUrl = new URL('/oauth/authorize', E2E_BASE_URL);
   authorizeUrl.searchParams.set('client_id', client.client_id);
   authorizeUrl.searchParams.set('redirect_uri', CLIENT_REDIRECT_URI);
   authorizeUrl.searchParams.set('response_type', 'code');
@@ -238,58 +247,17 @@ test('S18.12/S18.13/S18.10/S18.2/S31.4/S31.5/S32.1/S32.2/S32.3/S32.4/S33.2/S33.3
   authorizeUrl.searchParams.set('resource', '/mcp/e2e-repo');
   authorizeUrl.searchParams.set('scope', 'read');
 
-  const { requestId } = await page.evaluate(
-    async ({ path }) => {
-      const res = await fetch(path, { credentials: 'same-origin' });
-      const html = await res.text();
-      const match = /name="request_id" value="([^"]+)"/.exec(html);
-      return { requestId: match ? match[1] : null };
-    },
-    { path: authorizeUrl.pathname + authorizeUrl.search },
-  );
-  expect(requestId, 'the approval form must carry a request_id').toBeTruthy();
+  // A second tab of the same browser context: it shares the operator's cookies
+  // and leaves the console page where it is for the steps below.
+  const consent = await page.context().newPage();
+  await consent.goto(authorizeUrl.toString());
+  await consent.getByRole('button', { name: 'Authorize' }).click();
+  await consent.waitForURL(`${CLIENT_REDIRECT_URI}?*`);
+  await consent.close();
+  await new Promise<void>((resolve) => listener.close(() => resolve()));
 
-  // The approval POST 302-redirects to the client's own redirect URI, which
-  // resolves to nothing real. A real browser `fetch` cannot read a
-  // cross-origin redirect's `Location` (opaque in `redirect: 'manual'`
-  // mode, and a same-site follow triggers a genuine network request to a
-  // host that doesn't resolve) — so the request is driven through
-  // `page.route`'s own `route.fetch`, which runs outside the page's CORS
-  // and redirect-following rules and can read the header directly, the same
-  // way `mcp-routes.test.ts`'s Node-side `fetch` does for this exact step.
-  let authorizeLocation: string | null = null;
-  await page.route('**/oauth/authorize', async (route) => {
-    if (route.request().method() !== 'POST') {
-      await route.continue();
-      return;
-    }
-    const response = await route.fetch({ maxRedirects: 0 });
-    authorizeLocation = response.headers()['location'] ?? null;
-    await route.fulfill({ response });
-  });
-
-  await page.evaluate(
-    async ({ requestId }) => {
-      const csrfToken = document.cookie.match(/(?:^|; )szg_csrf=([^;]+)/)?.[1] ?? '';
-      // The fulfilled response is the real 302. `redirect: 'manual'` keeps the
-      // in-page `fetch` from following it to a host that doesn't resolve —
-      // a system Chrome can spend most of the test's timeout on that lookup —
-      // and `authorizeLocation` above already captured the header.
-      await fetch('/oauth/authorize', {
-        method: 'POST',
-        credentials: 'same-origin',
-        redirect: 'manual',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-Token': csrfToken },
-        body: new URLSearchParams({ request_id: requestId!, action: 'approve' }).toString(),
-      });
-    },
-    { requestId },
-  );
-  await page.unroute('**/oauth/authorize');
-
-  expect(authorizeLocation, 'the approval must redirect to the client redirect URI carrying a code').toBeTruthy();
-  const code = new URL(authorizeLocation!).searchParams.get('code');
-  expect(code).toBeTruthy();
+  const code = callbacks.find((url) => url.pathname === '/callback')?.searchParams.get('code');
+  expect(code, 'the approval must redirect to the client redirect URI carrying a code').toBeTruthy();
 
   const tokenResponse = await exchangeCodeForTokens(E2E_BASE_URL, client.client_id, code!, verifier, CLIENT_REDIRECT_URI);
   expect(tokenResponse.status, tokenResponse.body).toBe(200);
