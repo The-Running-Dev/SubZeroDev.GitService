@@ -2535,6 +2535,12 @@ Reversibility: cheap until S50 lands. After that, the audit form is in the hash 
 
 ---
 
+### 2026-12-26 — A `POST` with a good bearer and no `Mcp-Session-Id` is answered `400`, not `401`
+Context: A client that negotiates the protocol version first sends `server/discover` with its bearer and no session, before `initialize`. The transport answered every sessionless method with `401 invalid_token`, which such a client takes as a rejected credential rather than an unsupported method. Observed against a harness driving `handleMcpRoute`: the TypeScript SDK client in `auto` negotiation mode and the C# SDK clients 2.2.0 and 2.5.0 with default options all failed to connect; the TypeScript 1.x client, which does not probe, connected.
+Chosen: A request with no session header other than `initialize` verifies the bearer with `establishMcpSession`, keeping no session, then answers `400` with `-32000`, the status the 2025-06-18 Streamable HTTP transport gives for a missing session id and the code the official SDK server uses. A missing or rejected bearer is the same `401` challenge as before, so **E8** holds. An unknown or closed session id is unchanged at `401`, and so is the `GET` stream.
+Rejected: **Answer `server/discover` alone** — a method-name special case that the next pre-`initialize` method would miss. **`400` without verifying the bearer** — a client with an expired token would lose the challenge that sends it to re-authorize. **Implement `server/discover`** — adopts the newer protocol, far more than a connection failure asks for. **`404` for an unknown session id while here** — the transport specification's status for a terminated session, but `20-contract.md` fixes `401` for a session lost to a restart, and nothing observed fails on it.
+Reversibility: expensive — clients branch on the status.
+
 ## Open
 <Things noticed mid-slice that were deliberately not acted on. Move them out or delete them; do not let this section rot.>
 
