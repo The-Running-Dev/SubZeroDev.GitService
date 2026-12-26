@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
 import { systemClock, type Clock } from '../clock/clock.ts';
 import { createAudit } from '../audit/audit.ts';
 import { createStructuredStore } from '../store/structured-store.ts';
@@ -412,6 +413,30 @@ test('a POST on a live session is refused 401 unless it carries a live bearer of
       assert.equal(revoked.status, 200);
       await assertRefused('a revoked bearer', `Bearer ${refreshed.access_token}`);
     }, clock);
+  });
+});
+
+test('a POST whose bearer cannot be checked because the store is busy is 503, not a refusal of the credential', async () => {
+  await withVolumeAsync(async (volume) => {
+    await withServer(volume, async ({ baseUrl, declarations }) => {
+      await declareRepo(declarations, 'repo-busy', ['repo.read']);
+      const { accessToken } = await fullOAuthFlow(baseUrl, 'repo-busy', ['read']);
+      const init = await mcpInitialize(baseUrl, 'repo-busy', accessToken);
+      assert.equal(init.status, 200);
+
+      // Another writer holds the lock: reads still answer, the bearer check's write cannot.
+      const writer = new DatabaseSync(path.join(volume, 'store.sqlite'));
+      try {
+        writer.exec('BEGIN IMMEDIATE');
+        const busy = await mcpCall(baseUrl, 'repo-busy', init.sessionId!, accessToken, 'tools/list');
+        assert.equal(busy.status, 503);
+      } finally {
+        writer.close();
+      }
+
+      const after = await mcpCall(baseUrl, 'repo-busy', init.sessionId!, accessToken, 'tools/list');
+      assert.equal(after.status, 200);
+    });
   });
 });
 

@@ -775,7 +775,9 @@ async function handleMcpTransport(deps: McpRoutesDependencies, req: IncomingMess
   // path-audience check would turn it into a transport refusal.
   const presented = await deps.authorization.establishMcpSession(bearer, `/mcp/${session.repositoryBinding}` as McpResourceUri);
   if (!presented.ok) {
-    unauthorized(res, deps.origin, declarationIdValue, presented.error.summary);
+    // A store that cannot answer says nothing about the credential.
+    if (presented.error.code === 'store-failed') sendNoStoreJson(res, 503, { error: 'store-failed' });
+    else unauthorized(res, deps.origin, declarationIdValue, presented.error.summary);
     return;
   }
   if (presented.value.actorRef.grantId !== session.actorRef.grantId) {

@@ -2537,7 +2537,7 @@ Reversibility: cheap until S50 lands. After that, the audit form is in the hash 
 
 ### 2026-12-26 — Every MCP `POST` verifies the bearer, against the session's resource
 Context: only `initialize` and the `GET` stream verified the bearer. Every other `POST` was authorised by `Mcp-Session-Id` alone, against the route table's "bearer, audience-checked against the path".
-Chosen: every `POST` requires a live bearer of the grant that minted the session. The audience is the session's bound resource, so a session crossed to another repository's path still answers with S14.2's `authorization` result. A client that sends the bearer only at `initialize` is now refused.
+Chosen: every `POST` requires a live bearer of the grant that minted the session. The audience is the session's bound resource, so a session crossed to another repository's path still answers with S14.2's `authorization` result. A client that sends the bearer only at `initialize` is now refused. The stdio proxy holds one static `SZG_BEARER_TOKEN` and cannot refresh it, so its calls fail once that token expires (one hour by default, `MCP_ACCESS_TOKEN_TTL_SECONDS`) until it is restarted with a new one.
 Rejected: **Audience-check against the request path** — it turns S14.2's result into a `401`. **Compare the token with the one that initialized the session** — a refresh would end every session.
 Reversibility: cheap
 
