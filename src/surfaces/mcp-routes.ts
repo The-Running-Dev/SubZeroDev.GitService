@@ -677,6 +677,8 @@ async function handleRevoke(deps: McpRoutesDependencies, req: IncomingMessage, r
 }
 
 const JSONRPC_PARSE_ERROR = -32700;
+/** The code the official SDK server answers a request that carries no session id with. */
+const JSONRPC_SESSION_REQUIRED = -32000;
 const JSONRPC_METHOD_NOT_FOUND = -32601;
 const JSONRPC_INVALID_PARAMS = -32602;
 
@@ -758,6 +760,26 @@ async function handleMcpTransport(deps: McpRoutesDependencies, req: IncomingMess
       }),
       { 'Mcp-Session-Id': sessionId },
     );
+    return;
+  }
+
+  // No `Mcp-Session-Id` at all is a caller that has not initialized yet, not one
+  // whose session was lost. A client probing for the stateless protocol sends
+  // `server/discover` this way and falls back to `initialize` on a `400`, but
+  // gives up on a `401`, which says its credential is bad. The bearer is still
+  // checked first, so without a good one this is the same challenge as before.
+  if (sessionIdFrom(req) === undefined) {
+    const bearer = bearerFrom(req);
+    if (!bearer) {
+      unauthorized(res, deps.origin, declarationIdValue, 'no bearer token presented');
+      return;
+    }
+    const verified = await deps.authorization.establishMcpSession(bearer, resource);
+    if (!verified.ok) {
+      unauthorized(res, deps.origin, declarationIdValue, verified.error.summary);
+      return;
+    }
+    sendNoStoreJson(res, 400, jsonRpcError(rpcId, JSONRPC_SESSION_REQUIRED, 'Mcp-Session-Id header is required — initialize first'));
     return;
   }
 
