@@ -72,7 +72,10 @@ export function createProxyServer(options: ProxyOptions, remoteClient?: Client, 
     }));
 
   const running = new Set<Promise<unknown>>();
-  async function tracked<T>(request: () => Promise<T>): Promise<T> {
+  async function tracked<T>(request: () => Promise<T>, signal: AbortSignal): Promise<T> {
+    // A call can wait here behind a new session. One the client has given up on
+    // must not run then: it may already have been asked for again.
+    signal.throwIfAborted();
     const pending = request();
     running.add(pending);
     try {
@@ -82,11 +85,11 @@ export function createProxyServer(options: ProxyOptions, remoteClient?: Client, 
     }
   }
 
-  async function relay<T>(request: () => Promise<T>): Promise<T> {
+  async function relay<T>(request: () => Promise<T>, signal: AbortSignal): Promise<T> {
     const used = connected();
     try {
       await used;
-      return await tracked(request);
+      return await tracked(request, signal);
     } catch (error) {
       if (!(error instanceof SignInRequiredError) || !connectRemote) throw error;
       // A `login` run since is a new grant, which the old session does not belong
@@ -104,15 +107,15 @@ export function createProxyServer(options: ProxyOptions, remoteClient?: Client, 
         });
       }
       await connected();
-      return await tracked(request);
+      return await tracked(request, signal);
     }
   }
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => relay(() => remote.listTools()));
+  server.setRequestHandler(ListToolsRequestSchema, async (_request, { signal }) => relay(() => remote.listTools(), signal));
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     try {
-      return await relay(() => remote.callTool(request.params));
+      return await relay(() => remote.callTool(request.params), signal);
     } catch (error) {
       if (!(error instanceof SignInRequiredError)) throw error;
       return { content: [{ type: 'text' as const, text: error.message }], isError: true };
