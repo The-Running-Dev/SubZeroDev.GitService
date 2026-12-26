@@ -140,7 +140,7 @@ SZG_ORIGIN=http://localhost:8080 SZG_DECLARATION_ID=my-app node src/mcp-proxy/pr
 
 It opens the approval page, or prints its address. If your browser is on another machine, paste the address it ends up at back into the terminal. Then give your client `node <clone>/src/mcp-proxy/proxy.ts` as its command, with the same two variables. The proxy refreshes its tokens by itself; run `login` again if it says it is not signed in.
 
-`login` asks for `read write`. Set `SZG_SCOPE` to ask for others, for example `read write raw schedule`. Tokens are saved in a file only your user can read (on Windows, under your own `%APPDATA%`): `subzerodev-git` in `%APPDATA%` or `~/.config`, or the path in `SZG_TOKEN_FILE`. `SZG_BEARER_TOKEN`, if set, is used instead and is never refreshed.
+`login` asks for `read write`. Set `SZG_SCOPE` to ask for others, for example `read write raw schedule`. Tokens are saved in `subzerodev-git` under `~/.config`, readable only by your user, or under your own `%APPDATA%` on Windows. A file elsewhere, named by `SZG_TOKEN_FILE`, takes that folder's permissions on Windows. Over `http` to another machine, the tokens travel unencrypted. `SZG_BEARER_TOKEN`, if set, is used instead and is never refreshed.
 
 ## Day-to-day commands
 

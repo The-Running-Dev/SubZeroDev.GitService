@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createSignedInFetch, login, SignInRequiredError } from './sign-in.ts';
-import { readSignIn, tokenFilePath, writeSignIn } from './token-file.ts';
+import { readSignIn, tokenFilePath, withFileLock, writeSignIn } from './token-file.ts';
 
 const ORIGIN = 'http://git.invalid';
 const DECLARATION = 'my-app';
@@ -179,7 +179,11 @@ function authorizationServer(knownClient: () => string): ReturnType<typeof fakeS
   let registrations = 0;
   const server = fakeServer((s) => {
     if (s.url.pathname === '/oauth/register') return json(201, { client_id: `client-${(registrations += 1)}` });
-    if (s.url.pathname === '/oauth/authorize') return json(s.url.searchParams.get('client_id') === knownClient() ? 200 : 400, {});
+    if (s.url.pathname === '/oauth/authorize') {
+      if (s.url.searchParams.get('scope')!.includes(',')) return new Response('<p>Invalid resource or scope.</p>', { status: 400 });
+      if (s.url.searchParams.get('client_id') === knownClient()) return json(200, {});
+      return new Response('<p>redirect_uri is not registered for this client.</p>', { status: 400 });
+    }
     return tokenPair(1);
   });
   return { ...server, registrations: () => registrations };
@@ -272,4 +276,106 @@ test('login gives up when nobody approves', () =>
       /not approved/,
     );
     assert.equal(readSignIn(file, ORIGIN, DECLARATION)?.accessToken, undefined);
+  }));
+
+test('a saved token pair survives a rename another reader is briefly blocking', () =>
+  withFile(async (file) => {
+    signedIn(file, 1_000);
+    let attempts = 0;
+    const blocked = (from: string, to: string): void => {
+      attempts += 1;
+      if (attempts < 3) throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
+      renameSync(from, to);
+    };
+    writeSignIn(file, { origin: ORIGIN, declarationId: DECLARATION, clientId: 'client-1', refreshToken: 'refresh-9' }, blocked);
+    assert.equal(attempts, 3);
+    assert.equal(readSignIn(file, ORIGIN, DECLARATION)?.refreshToken, 'refresh-9');
+    assert.throws(() => writeSignIn(file, { origin: ORIGIN, declarationId: DECLARATION, clientId: 'client-1' }, () => {
+      throw Object.assign(new Error('no space left'), { code: 'ENOSPC' });
+    }), /no space/);
+  }));
+
+test('only one waiter at a time takes over a stale lock', () =>
+  withFile(async (file) => {
+    writeFileSync(`${file}.lock`, '');
+    const old = new Date(Date.now() - 5 * 60_000);
+    utimesSync(`${file}.lock`, old, old);
+    writeFileSync(`${file}.lock.break`, '');
+    let ran = false;
+    const waiting = withFileLock(file, async () => {
+      ran = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(ran, false, 'another waiter is taking the lock over, so this one leaves it alone');
+    assert.ok(existsSync(`${file}.lock`));
+    rmSync(`${file}.lock.break`);
+    await waiting;
+    assert.equal(ran, true);
+  }));
+
+test('a request the server refuses is not taken for an unknown client, and saved tokens are kept', () =>
+  withFile(async (file) => {
+    signedIn(file, 3_600_000);
+    const server = authorizationServer(() => 'client-1');
+    const before = readFileSync(file, 'utf8');
+    await assert.rejects(
+      login({ origin: ORIGIN, declarationId: DECLARATION, tokenFile: file, scope: 'read,write', fetch: server.fetch, print: () => {}, openUrl: () => {}, timeoutMs: 50 }),
+      /SZG_SCOPE/,
+    );
+    assert.equal(server.registrations(), 0);
+    assert.equal(readFileSync(file, 'utf8'), before);
+  }));
+
+test('saved tokens are replaced only by new ones, not by a new client that was never approved', () =>
+  withFile(async (file) => {
+    signedIn(file, 3_600_000);
+    const server = authorizationServer(() => 'client-none');
+    const before = readFileSync(file, 'utf8');
+    await assert.rejects(
+      login({ origin: ORIGIN, declarationId: DECLARATION, tokenFile: file, scope: 'read', fetch: server.fetch, print: () => {}, openUrl: () => {}, timeoutMs: 50 }),
+      /not approved/,
+    );
+    assert.equal(server.registrations(), 1);
+    assert.equal(readFileSync(file, 'utf8'), before);
+  }));
+
+test('a request to the callback port that is not a path does not end the sign-in', () =>
+  withFile(async (file) => {
+    const server = authorizationServer(() => 'client-1');
+    await login({
+      origin: ORIGIN,
+      declarationId: DECLARATION,
+      tokenFile: file,
+      scope: 'read',
+      fetch: server.fetch,
+      print: () => {},
+      openUrl: (url) => {
+        const approval = new URL(url);
+        const callback = new URL(approval.searchParams.get('redirect_uri')!);
+        void (async () => {
+          assert.equal((await fetch(`${callback.origin}//`)).status, 400);
+          callback.search = `?code=c&state=${approval.searchParams.get('state')}`;
+          await fetch(callback);
+        })();
+      },
+      timeoutMs: 5_000,
+    });
+    assert.equal(readSignIn(file, ORIGIN, DECLARATION)?.accessToken, 'access-1');
+  }));
+
+test('login warns that tokens to another machine over http are not encrypted', () =>
+  withFile(async (file) => {
+    const warned = async (origin: string): Promise<boolean> => {
+      const printed: string[] = [];
+      const server = authorizationServer(() => 'client-1');
+      await assert.rejects(
+        login({ origin, declarationId: DECLARATION, tokenFile: file, scope: 'read', fetch: server.fetch, print: (line) => void printed.push(line), openUrl: () => {}, timeoutMs: 10 }),
+        /not approved/,
+      );
+      return printed.some((line) => line.includes('not encrypted'));
+    };
+    assert.equal(await warned('http://git.invalid'), true);
+    for (const origin of ['https://git.invalid', 'http://localhost:8080', 'http://127.0.0.1:8080', 'http://[::1]:8080']) {
+      assert.equal(await warned(origin), false, origin);
+    }
   }));

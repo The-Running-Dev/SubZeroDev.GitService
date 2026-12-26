@@ -884,6 +884,8 @@ test('S14 — the stdio proxy signs in with login, refreshes as tokens expire, s
           assert.match(JSON.stringify(refused.content), /Not signed in/);
           await assert.rejects(tools(), /Not signed in/);
 
+          // A client the server has forgotten: its own page is what `login` recognizes.
+          writeFileSync(tokenFile, JSON.stringify({ origin: baseUrl, declarationId: 'repo-signin', clientId: 'client-gone' }));
           await signIn();
           assert.ok((await tools()).includes('repo_status'), 'the running proxy picks the sign-in up');
 

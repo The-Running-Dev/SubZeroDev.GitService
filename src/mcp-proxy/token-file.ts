@@ -40,21 +40,67 @@ export function readSignIn(file: string, origin: string, declarationId: string):
   return parsed;
 }
 
-/** Written to a temporary file and renamed into place, so a reader never sees half a file. */
-export function writeSignIn(file: string, signIn: StoredSignIn): void {
+/** Windows refuses a rename over a file someone has open, for as long as they do. */
+const RENAME_BLOCKED = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const RENAME_ATTEMPTS = 40;
+const RENAME_RETRY_MS = 25;
+
+/**
+ * Written to a temporary file and renamed into place, so a reader never sees
+ * half a file. A blocked rename is retried: after a refresh the temporary file
+ * holds the only refresh token the server still accepts.
+ */
+export function writeSignIn(file: string, signIn: StoredSignIn, rename: (from: string, to: string) => void = renameSync): void {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const temporary = `${file}.${process.pid}.tmp`;
   writeFileSync(temporary, `${JSON.stringify(signIn, null, 2)}\n`, { mode: 0o600 });
-  try {
-    renameSync(temporary, file);
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      rename(temporary, file);
+      return;
+    } catch (error) {
+      if (attempt < RENAME_ATTEMPTS && RENAME_BLOCKED.has((error as NodeJS.ErrnoException).code ?? '')) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_RETRY_MS);
+        continue;
+      }
+      rmSync(temporary, { force: true });
+      throw error;
+    }
   }
 }
 
 const LOCK_STALE_MS = 2 * 60_000;
 const LOCK_RETRY_MS = 50;
+
+/** Windows reports EPERM, not EEXIST, for a file that is still being deleted. */
+function alreadyThere(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'EEXIST' || code === 'EPERM';
+}
+
+function isStale(file: string): boolean {
+  return Date.now() - (statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > LOCK_STALE_MS;
+}
+
+/**
+ * One waiter at a time, and only after looking again: two that both saw the old
+ * lock would otherwise each remove "it", the second removing the first's new one.
+ */
+function removeStaleLock(lock: string): void {
+  const guard = `${lock}.break`;
+  try {
+    writeFileSync(guard, '', { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if (!alreadyThere(error)) throw error;
+    if (isStale(guard)) rmSync(guard, { force: true });
+    return;
+  }
+  try {
+    if (isStale(lock)) rmSync(lock, { force: true });
+  } finally {
+    rmSync(guard, { force: true });
+  }
+}
 
 /**
  * Runs `fn` while holding `<file>.lock`, so that two processes sharing one
@@ -70,12 +116,9 @@ export async function withFileLock<T>(file: string, fn: () => Promise<T>): Promi
       writeFileSync(lock, `${process.pid}\n`, { flag: 'wx', mode: 0o600 });
       break;
     } catch (error) {
-      // Windows reports EPERM, not EEXIST, for a file that is still being deleted.
-      const code = (error as NodeJS.ErrnoException).code;
-      if ((code !== 'EEXIST' && code !== 'EPERM') || Date.now() > deadline) throw error;
-      const age = Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
-      if (age > LOCK_STALE_MS) rmSync(lock, { force: true });
-      else await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+      if (!alreadyThere(error) || Date.now() > deadline) throw error;
+      if (isStale(lock)) removeStaleLock(lock);
+      await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
     }
   }
   try {

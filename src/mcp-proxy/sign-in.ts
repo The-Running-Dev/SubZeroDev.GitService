@@ -14,6 +14,9 @@ const REFRESH_MARGIN_MS = 60_000;
 const TOKEN_REQUEST_TIMEOUT_MS = 30_000;
 /** The server holds a pending approval this long. */
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
+/** The server's page for a client it cannot use; its other 400s are about the request itself. */
+const UNKNOWN_CLIENT = 'redirect_uri is not registered for this client';
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 export class SignInRequiredError extends Error {
   constructor(declarationId: string) {
@@ -154,9 +157,15 @@ export async function login(options: LoginOptions): Promise<void> {
     return true;
   };
 
+  const origin = new URL(options.origin);
+  if (origin.protocol === 'http:' && !LOOPBACK_HOSTS.has(origin.hostname)) {
+    options.print(`Warning: ${options.origin} is not this machine and not https, so the sign-in and every token sent to it are not encrypted.`);
+  }
+
   const listener = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    const ours = url.pathname === '/callback' && accept(url);
+    // Any local process can ask this port for anything, `//` included, which `URL` will not parse.
+    const url = URL.parse(req.url ?? '/', 'http://127.0.0.1');
+    const ours = url !== null && url.pathname === '/callback' && accept(url);
     res.writeHead(ours ? 200 : 400, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
     res.end(ours ? 'Signed in. You can close this tab.\n' : 'This is not the sign-in request that is waiting.\n');
   });
@@ -184,16 +193,21 @@ export async function login(options: LoginOptions): Promise<void> {
       return url.toString();
     };
 
-    let clientId = readSignIn(options.tokenFile, options.origin, options.declarationId)?.clientId;
+    const saved = readSignIn(options.tokenFile, options.origin, options.declarationId);
+    let clientId = saved?.clientId;
     if (clientId !== undefined) {
       // A client revoked in the console, or lost with the server's volume, would otherwise only fail in the browser.
       const probe = await (options.fetch ?? fetch)(authorizeUrl(clientId), { redirect: 'manual', signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS) });
-      await probe.body?.cancel();
-      if (probe.status === 400) clientId = undefined;
+      const answer = await probe.text();
+      if (probe.status === 400) {
+        if (!answer.includes(UNKNOWN_CLIENT)) throw new Error('the server refused the sign-in request. Check SZG_SCOPE and SZG_DECLARATION_ID.');
+        clientId = undefined;
+      }
     }
     if (clientId === undefined) {
       clientId = await register(options);
-      writeSignIn(options.tokenFile, { origin: options.origin, declarationId: options.declarationId, clientId });
+      // Kept so an abandoned sign-in does not register another; saved tokens wait for new ones.
+      if (!saved?.refreshToken) writeSignIn(options.tokenFile, { origin: options.origin, declarationId: options.declarationId, clientId });
     }
 
     const approvalUrl = authorizeUrl(clientId);

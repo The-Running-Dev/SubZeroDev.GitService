@@ -9,6 +9,7 @@
  * interactive step is `node proxy.ts login`, run once by the operator.
  */
 import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -70,21 +71,40 @@ export function createProxyServer(options: ProxyOptions, remoteClient?: Client, 
       throw error;
     }));
 
+  const running = new Set<Promise<unknown>>();
+  async function tracked<T>(request: () => Promise<T>): Promise<T> {
+    const pending = request();
+    running.add(pending);
+    try {
+      return await pending;
+    } finally {
+      running.delete(pending);
+    }
+  }
+
   async function relay<T>(request: () => Promise<T>): Promise<T> {
     const used = connected();
     try {
       await used;
-      return await request();
+      return await tracked(request);
     } catch (error) {
       if (!(error instanceof SignInRequiredError) || !connectRemote) throw error;
       // A `login` run since is a new grant, which the old session does not belong
       // to: start over once. A 401 is refused before dispatch, so nothing runs twice.
       if (connection === used) {
-        connection = null;
-        await remote.close();
+        connection = (async () => {
+          // Closing fails whatever is still on the old session, though the server
+          // runs it to the end: an agent would be told a push failed and repeat it.
+          while (running.size > 0) await Promise.allSettled([...running]);
+          await remote.close();
+          await connectRemote();
+        })().catch((failure: unknown) => {
+          connection = null;
+          throw failure;
+        });
       }
       await connected();
-      return await request();
+      return await tracked(request);
     }
   }
 
@@ -124,11 +144,17 @@ export async function runProxy(options: ProxyOptions, env: NodeJS.ProcessEnv = p
   await server.connect(new StdioServerTransport());
 }
 
+/** The program that opens `url` in the default browser, without a shell to interpret it. */
+export function browserCommand(url: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): [string, string[]] {
+  // By full path: Windows would otherwise look for a bare name in the current folder.
+  if (platform === 'win32') return [join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'rundll32.exe'), ['url.dll,FileProtocolHandler', url]];
+  return platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+}
+
 /** Best effort: the address is printed too, for a machine with no browser. */
 function openInBrowser(url: string): void {
-  const [command, args] =
-    process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
-  spawn(command as string, args as string[], { stdio: 'ignore', detached: true })
+  const [command, args] = browserCommand(url, process.platform, process.env);
+  spawn(command, args, { stdio: 'ignore', detached: true })
     .on('error', () => {})
     .unref();
 }
