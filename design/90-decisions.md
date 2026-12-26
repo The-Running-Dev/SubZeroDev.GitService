@@ -2576,6 +2576,28 @@ browser opening because an agent made a call.
 
 Reversibility: cheap
 
+---
+
+### 2026-12-26 — The shared MCP contract and packages belong to `SubZeroDev.Mcp`; this service keeps its own runtime
+
+Context: *This repository is the `mcp-next` extraction* (2026-08-03) made this repository the owner of
+the generic runtime, on `MCP-NEXT.md`'s rule that reusable pieces move out only once a second consumer
+needs them. That need is now wider than this repository: five repositories each declare tools in a
+format of their own, in TypeScript and .NET.
+
+Chosen: [`SubZeroDev.Mcp`](https://github.com/The-Running-Dev/SubZeroDev.Mcp), MIT-licensed, owns the
+neutral tool contract, the shared TypeScript and .NET packages and their conformance suite. This
+supersedes the 2026-08-03 entry for those only. This service keeps its own runtime, and no code here
+changes; adopting a shared package later is a separate decision.
+
+Rejected: **This repository hosts the shared contract** — it matches the earlier entry, but the package
+is private, has no licence and is coupled to git, so a .NET consumer would depend on a git service.
+**The existing contract repository** — its schemas are generated from the code that owns the types, and
+a contract with two native implementations has no owning language.
+
+Reversibility: cheap while `SubZeroDev.Mcp` publishes nothing, expensive once consumers depend on a
+published package.
+
 ## Open
 <Things noticed mid-slice that were deliberately not acted on. Move them out or delete them; do not let this section rot.>
 
