@@ -761,8 +761,27 @@ async function handleMcpTransport(deps: McpRoutesDependencies, req: IncomingMess
     return;
   }
 
+  // Every request carries the bearer; the session id authenticates nothing.
+  const bearer = bearerFrom(req);
+  if (!bearer) {
+    unauthorized(res, deps.origin, declarationIdValue, 'no bearer token presented');
+    return;
+  }
   const session = await resolveLiveSession(deps, req, res, declarationIdValue);
   if (!session) return; // response already sent
+
+  // Audience is the session's own resource, not the path: a session crossed to
+  // another repository's path is S14.2's authorization result, below, and a
+  // path-audience check would turn it into a transport refusal.
+  const presented = await deps.authorization.establishMcpSession(bearer, `/mcp/${session.repositoryBinding}` as McpResourceUri);
+  if (!presented.ok) {
+    unauthorized(res, deps.origin, declarationIdValue, presented.error.summary);
+    return;
+  }
+  if (presented.value.actorRef.grantId !== session.actorRef.grantId) {
+    unauthorized(res, deps.origin, declarationIdValue, 'this MCP session was not minted under the presented bearer token');
+    return;
+  }
 
   // S14.2: a session established for one repository must not reach another
   // just because the same `Mcp-Session-Id` is replayed against a different

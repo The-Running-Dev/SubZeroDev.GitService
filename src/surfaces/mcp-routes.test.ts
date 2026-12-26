@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { systemClock } from '../clock/clock.ts';
+import { systemClock, type Clock } from '../clock/clock.ts';
 import { createAudit } from '../audit/audit.ts';
 import { createStructuredStore } from '../store/structured-store.ts';
 import { withVolumeAsync } from '../store/volume-fixture.ts';
@@ -79,7 +79,7 @@ async function buildIdentity(volume: string): Promise<OperatorIdentity> {
   return createOperatorIdentity({ volumeRoot: volume, credentialMountRoot: credentialMount, clock: systemClock, audit });
 }
 
-async function withServer<T>(volume: string, fn: (handle: ServerHandle) => Promise<T>): Promise<T> {
+async function withServer<T>(volume: string, fn: (handle: ServerHandle) => Promise<T>, authorizationClock: Clock = systemClock): Promise<T> {
   const identity = await buildIdentity(volume);
   writeProvisioningSecret(volume, PROVISIONING_SECRET);
 
@@ -92,7 +92,7 @@ async function withServer<T>(volume: string, fn: (handle: ServerHandle) => Promi
   });
   const authorization = createAuthorization({
     volumeRoot: volume,
-    clock: systemClock,
+    clock: authorizationClock,
     contractCapabilitySet: CEILING,
     ceiling: CEILING as unknown as DeploymentCeiling,
     declarations,
@@ -251,19 +251,19 @@ async function mcpInitialize(baseUrl: string, declarationId: string, accessToken
   };
 }
 
-async function mcpCall(baseUrl: string, declarationId: string, sessionId: string, method: string, params: unknown = {}): Promise<{ status: number; body: Record<string, unknown> }> {
+async function mcpCall(baseUrl: string, declarationId: string, sessionId: string, accessToken: string, method: string, params: unknown = {}): Promise<{ status: number; body: Record<string, unknown> }> {
   const response = await fetch(`${baseUrl}/mcp/${declarationId}`, {
     method: 'POST',
-    headers: { 'Mcp-Session-Id': sessionId, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${accessToken}`, 'Mcp-Session-Id': sessionId, 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 2, method, params }),
   });
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
 
-async function mcpNotify(baseUrl: string, declarationId: string, sessionId: string, method: string, params: unknown = {}): Promise<{ status: number; bodyText: string }> {
+async function mcpNotify(baseUrl: string, declarationId: string, sessionId: string, accessToken: string, method: string, params: unknown = {}): Promise<{ status: number; bodyText: string }> {
   const response = await fetch(`${baseUrl}/mcp/${declarationId}`, {
     method: 'POST',
-    headers: { 'Mcp-Session-Id': sessionId, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${accessToken}`, 'Mcp-Session-Id': sessionId, 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', method, params }),
   });
   return { status: response.status, bodyText: await response.text() };
@@ -316,7 +316,7 @@ test('S14.2 — a session bound to repository A calling with repository B\'s id 
       const init = await mcpInitialize(baseUrl, 'repo-a2', accessToken);
       assert.equal(init.status, 200);
 
-      const crossed = await mcpCall(baseUrl, 'repo-b2', init.sessionId!, 'tools/list');
+      const crossed = await mcpCall(baseUrl, 'repo-b2', init.sessionId!, accessToken, 'tools/list');
       assert.equal(crossed.status, 403);
       const result = (crossed.body.result as { content: { text: string }[] }).content[0]!.text;
       assert.equal((JSON.parse(result) as { kind: string }).kind, 'authorization');
@@ -332,17 +332,86 @@ test("S14.3 — tools/list omits a tool the declaration lacks a capability for, 
       const init = await mcpInitialize(baseUrl, 'repo-c', accessToken);
       assert.equal(init.status, 200);
 
-      const list = await mcpCall(baseUrl, 'repo-c', init.sessionId!, 'tools/list');
+      const list = await mcpCall(baseUrl, 'repo-c', init.sessionId!, accessToken, 'tools/list');
       assert.equal(list.status, 200);
       const tools = (list.body.result as { tools: { name: string }[] }).tools.map((t) => t.name);
       assert.ok(tools.includes('repo_status'));
       assert.ok(!tools.includes('git_raw'), 'a tool requiring a capability the declaration lacks must be absent, not merely refused');
 
-      const call = await mcpCall(baseUrl, 'repo-c', init.sessionId!, 'tools/call', { name: 'git_raw', arguments: {} });
+      const call = await mcpCall(baseUrl, 'repo-c', init.sessionId!, accessToken, 'tools/call', { name: 'git_raw', arguments: {} });
       assert.equal(call.status, 403);
       const result = (call.body.result as { content: { text: string }[] }).content[0]!.text;
       assert.equal((JSON.parse(result) as { kind: string }).kind, 'authorization');
     });
+  });
+});
+
+test('a POST on a live session is refused 401 unless it carries a live bearer of the grant that minted the session', async () => {
+  await withVolumeAsync(async (volume) => {
+    let skewMs = 0;
+    const clock: Clock = { now: () => new Date(Date.now() + skewMs).toISOString() as ReturnType<Clock['now']>, monotonicMs: () => systemClock.monotonicMs() };
+    await withServer(volume, async ({ baseUrl, declarations }) => {
+      await declareRepo(declarations, 'repo-bearer', ['repo.read']);
+      await declareRepo(declarations, 'repo-elsewhere', ['repo.read']);
+      // Two clients the operator approved separately: two grants on the one resource.
+      const operator = await operatorCookie(baseUrl);
+      const own = await fullOAuthFlow(baseUrl, 'repo-bearer', ['read'], operator);
+      const other = await fullOAuthFlow(baseUrl, 'repo-bearer', ['read'], operator);
+      const elsewhere = await fullOAuthFlow(baseUrl, 'repo-elsewhere', ['read'], operator);
+      const init = await mcpInitialize(baseUrl, 'repo-bearer', own.accessToken);
+      assert.equal(init.status, 200);
+
+      const post = async (authorization: string | null, message: Record<string, unknown>) => {
+        const response = await fetch(`${baseUrl}/mcp/repo-bearer`, {
+          method: 'POST',
+          headers: { ...(authorization === null ? {} : { Authorization: authorization }), 'Mcp-Session-Id': init.sessionId!, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', ...message }),
+        });
+        return { status: response.status, wwwAuthenticate: response.headers.get('WWW-Authenticate') };
+      };
+      const messages: Array<[string, Record<string, unknown>]> = [
+        ['tools/list', { id: 2, method: 'tools/list' }],
+        ['tools/call', { id: 3, method: 'tools/call', params: { name: 'repo_status', arguments: {} } }],
+        ['a notification', { method: 'notifications/initialized' }],
+      ];
+      const assertRefused = async (label: string, authorization: string | null) => {
+        for (const [what, message] of messages) {
+          const refused = await post(authorization, message);
+          assert.equal(refused.status, 401, `${label}: ${what}`);
+          assert.match(refused.wwwAuthenticate ?? '', /resource_metadata=/, `${label}: ${what} carries the challenge`);
+        }
+      };
+
+      await assertRefused('no bearer', null);
+      await assertRefused('not a bearer scheme', `Basic ${own.accessToken}`);
+      await assertRefused('a garbage bearer', 'Bearer not-a-token');
+      await assertRefused('a refresh token', `Bearer ${own.refreshToken}`);
+      await assertRefused("another grant's bearer", `Bearer ${other.accessToken}`);
+      await assertRefused("another resource's bearer", `Bearer ${elsewhere.accessToken}`);
+
+      assert.equal((await post(`Bearer ${own.accessToken}`, { id: 4, method: 'tools/list' })).status, 200, 'the refusals left the session usable by its own grant');
+
+      skewMs = 366 * 24 * 60 * 60 * 1000;
+      await assertRefused('an expired bearer', `Bearer ${own.accessToken}`);
+      skewMs = 0;
+
+      const refreshResponse = await fetch(`${baseUrl}/oauth/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: own.refreshToken }),
+      });
+      assert.equal(refreshResponse.status, 200);
+      const refreshed = (await refreshResponse.json()) as { access_token: string };
+      assert.equal((await post(`Bearer ${refreshed.access_token}`, { id: 5, method: 'tools/list' })).status, 200, 'a refreshed token of the same grant keeps the session');
+
+      const revoked = await fetch(`${baseUrl}/oauth/revoke`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ token: refreshed.access_token }),
+      });
+      assert.equal(revoked.status, 200);
+      await assertRefused('a revoked bearer', `Bearer ${refreshed.access_token}`);
+    }, clock);
   });
 });
 
@@ -354,19 +423,19 @@ test('#177 — a JSON-RPC notification (no id), notably notifications/initialize
       const init = await mcpInitialize(baseUrl, 'repo-notify', accessToken);
       assert.equal(init.status, 200);
 
-      const notified = await mcpNotify(baseUrl, 'repo-notify', init.sessionId!, 'notifications/initialized');
+      const notified = await mcpNotify(baseUrl, 'repo-notify', init.sessionId!, accessToken, 'notifications/initialized');
       assert.equal(notified.status, 202, 'a notification must never be answered with a JSON-RPC error');
       assert.equal(notified.bodyText, '', 'a notification response carries no body');
 
       // The accept sits below the session checks: a notification is not a way
       // around them, and an id-less `initialize` mints no session.
-      const unsessioned = await mcpNotify(baseUrl, 'repo-notify', 'not-a-session', 'notifications/initialized');
+      const unsessioned = await mcpNotify(baseUrl, 'repo-notify', 'not-a-session', accessToken, 'notifications/initialized');
       assert.equal(unsessioned.status, 401, 'a notification on no live session is refused like any other method');
-      const idlessInit = await mcpNotify(baseUrl, 'repo-notify', init.sessionId!, 'initialize');
+      const idlessInit = await mcpNotify(baseUrl, 'repo-notify', init.sessionId!, accessToken, 'initialize');
       assert.equal(idlessInit.status, 202, 'an id-less initialize is accepted and dropped, not answered');
       assert.equal(idlessInit.bodyText, '');
 
-      const list = await mcpCall(baseUrl, 'repo-notify', init.sessionId!, 'tools/list');
+      const list = await mcpCall(baseUrl, 'repo-notify', init.sessionId!, accessToken, 'tools/list');
       assert.equal(list.status, 200, 'the session must still be usable after the notification');
       const tools = (list.body.result as { tools: { name: string }[] }).tools.map((t) => t.name);
       assert.ok(tools.includes('repo_status'));
@@ -386,14 +455,14 @@ test('S14.4 / S14.5 — narrowing a live declaration reaches the session on its 
       const widened = await declarations.amend('repo-d' as never, { cloneUrl: null, credentialRef: null, capabilityGrant: ['repo.read', 'git.raw'], writablePathPrefixes: null, pinned: null, fileWatcher: undefined, identity: null }, { kind: 'operator', subject: 'ben' as never, clientId: null, grantId: null });
       assert.equal(widened.ok, true);
 
-      const stillNarrow = await mcpCall(baseUrl, 'repo-d', init.sessionId!, 'tools/call', { name: 'git_raw', arguments: {} });
+      const stillNarrow = await mcpCall(baseUrl, 'repo-d', init.sessionId!, accessToken, 'tools/call', { name: 'git_raw', arguments: {} });
       assert.equal(stillNarrow.status, 403, 'S14.5: the frozen session never had git.raw to begin with, and widening the declaration must not hand it one');
 
       // Now narrow repo.read away too.
       const narrowed = await declarations.amend('repo-d' as never, { cloneUrl: null, credentialRef: null, capabilityGrant: [], writablePathPrefixes: null, pinned: null, fileWatcher: undefined, identity: null }, { kind: 'operator', subject: 'ben' as never, clientId: null, grantId: null });
       assert.equal(narrowed.ok, true);
 
-      const nowRefused = await mcpCall(baseUrl, 'repo-d', init.sessionId!, 'tools/call', { name: 'repo_status', arguments: {} });
+      const nowRefused = await mcpCall(baseUrl, 'repo-d', init.sessionId!, accessToken, 'tools/call', { name: 'repo_status', arguments: {} });
       assert.equal(nowRefused.status, 403, 'S14.4: a narrowing declaration reaches the live session on its next call');
     });
   });
@@ -420,7 +489,7 @@ test('S14.6 — revoking the grant outright closes the session, and the next cal
       assert.ok(grant);
       await authorization.revokeGrant(grant!.grant.grantId, { kind: 'operator', subject: 'ben' as never, clientId: null, grantId: null });
 
-      const afterRevoke = await mcpCall(baseUrl, 'repo-e', init.sessionId!, 'tools/list');
+      const afterRevoke = await mcpCall(baseUrl, 'repo-e', init.sessionId!, accessToken, 'tools/list');
       assert.equal(afterRevoke.status, 401);
       assert.ok(afterRevoke.status === 401);
     });
@@ -572,7 +641,7 @@ test('S46.7 — isError is true only for upstream, timeout and infrastructure, a
             kind === 'success'
               ? success('ok', {}, { operationId: null, declarationId: null, generation: null, durationMs: 0 })
               : { ok: false, kind, summary: `a ${kind} result` };
-          const call = await mcpCall(baseUrl, 'repo-e2', init.sessionId!, 'tools/call', { name: 'repo_status', arguments: {} });
+          const call = await mcpCall(baseUrl, 'repo-e2', init.sessionId!, accessToken, 'tools/call', { name: 'repo_status', arguments: {} });
           const result = call.body.result as { isError: boolean; content: { text: string }[] };
           assert.equal((JSON.parse(result.content[0]!.text) as { kind: string }).kind, kind, `the stub delivered a '${kind}' result`);
           assert.equal(result.isError, isError(kind), `isError for '${kind}'`);
@@ -593,7 +662,7 @@ test('S46.7 — the cross-repository refusal is an authorization result, so it i
       const init = await mcpInitialize(baseUrl, 'repo-a7', accessToken);
       assert.equal(init.status, 200);
 
-      const crossed = await mcpCall(baseUrl, 'repo-b7', init.sessionId!, 'tools/call', { name: 'repo_status', arguments: {} });
+      const crossed = await mcpCall(baseUrl, 'repo-b7', init.sessionId!, accessToken, 'tools/call', { name: 'repo_status', arguments: {} });
       assert.equal(crossed.status, 403);
       const result = crossed.body.result as { isError: boolean; content: { text: string }[] };
       assert.equal((JSON.parse(result.content[0]!.text) as { kind: string }).kind, 'authorization');

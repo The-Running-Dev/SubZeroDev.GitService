@@ -2748,6 +2748,14 @@ interface AuthorizationServerMetadata {
 | `/mcp/{declarationId}` | `POST` | bearer, audience-checked against the path | The MCP JSON-RPC transport: `initialize`, `tools/list`, `tools/call`, and JSON-RPC notifications |
 | `/mcp/{declarationId}` | `GET` | bearer, audience-checked against the path, and the `Mcp-Session-Id` of a live session minted under that bearer's grant | The Streamable HTTP server-to-client stream (`text/event-stream`). Carries `notifications/tools/list_changed` and nothing else |
 
+**Every `POST` carries the bearer, not only `initialize`.** `Mcp-Session-Id` names a session and
+authenticates nothing. A `POST` other than `initialize` is refused with the `401` challenge below when
+the bearer is absent or fails `establishMcpSession`, or when the session was minted under a different
+grant than the bearer's, so an expired or individually revoked access token stops working at once and
+a refreshed token of the same grant keeps the session. The audience is checked against the resource the
+session is bound to: a bearer and session that are good for one repository, sent to another's path, get
+S14.2's `authorization` result rather than a `401`.
+
 **A body carrying no `id` member is a JSON-RPC notification, and is answered `202 Accepted` with no
 body.** Two things about that are load-bearing and neither is recoverable from the tree.
 
