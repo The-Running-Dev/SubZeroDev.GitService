@@ -32,6 +32,8 @@ import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotoc
 import { OAuthProtectedResourceMetadataSchema, type OAuthClientInformationMixed, type OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createProxyServer } from '../mcp-proxy/proxy.ts';
+import { login } from '../mcp-proxy/sign-in.ts';
+import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 /**
  * `scrubJson` is a required `DispatchPipelineDependencies` member (post-S36
@@ -560,7 +562,7 @@ test('S14.9 — running proxy.ts directly (as an MCP client config would) actual
   // vars make `resolveProxyOptionsFromEnv` throw, which the top-level
   // `.catch` reports on stderr with exit code 1.
   assert.equal(result.status, 1, `expected proxy.ts to run its entry point and exit 1 on missing env, got status=${result.status}, stderr=${result.stderr}`);
-  assert.match(result.stderr, /SZG_ORIGIN, SZG_DECLARATION_ID and SZG_BEARER_TOKEN must all be set/);
+  assert.match(result.stderr, /SZG_ORIGIN and SZG_DECLARATION_ID must both be set/);
 });
 
 const EVERY_RESULT_KIND: readonly ResultKind[] = ['success', 'validation', 'precondition', 'conflict', 'authorization', 'upstream', 'timeout', 'infrastructure'];
@@ -835,6 +837,94 @@ test('S55.5 — the stdio proxy forwards notifications/tools/list_changed from t
       }
     });
   });
+});
+
+test('S14 — the stdio proxy signs in with login, refreshes as tokens expire, survives a lost session, and says so when the grant is revoked', async () => {
+  const { fileURLToPath } = await import('node:url');
+  const { readFileSync } = await import('node:fs');
+  const proxyPath = fileURLToPath(new URL('../mcp-proxy/proxy.ts', import.meta.url));
+  await withVolumeAsync(async (volume) => {
+    await withServer(
+      volume,
+      async ({ baseUrl, declarations, mcpState }) => {
+        await declareRepo(declarations, 'repo-signin', ['repo.read']);
+        const cookie = await operatorCookie(baseUrl);
+        const tokenFile = path.join(volume, 'proxy-sign-in.json');
+        const saved = () => JSON.parse(readFileSync(tokenFile, 'utf8')) as { accessToken: string; refreshToken: string; expiresAt: number };
+
+        /** The operator's browser: approve the form, then follow the redirect back to the proxy. */
+        const signIn = async (): Promise<void> => {
+          let browser: Promise<void> = Promise.resolve();
+          await login({
+            origin: baseUrl,
+            declarationId: 'repo-signin',
+            tokenFile,
+            scope: 'read write',
+            print: () => {},
+            openUrl: (url) => {
+              browser = (async () => {
+                const page = await (await fetch(url, { headers: { Cookie: cookie } })).text();
+                const approved = await submitForm(baseUrl, formFields(page), { Cookie: cookie, Origin: baseUrl });
+                assert.equal(approved.status, 302, await approved.text());
+                assert.equal((await fetch(approved.headers.get('Location')!)).status, 200);
+              })();
+            },
+          });
+          await browser;
+        };
+
+        const local = new Client({ name: 'proxy-local-agent', version: '1' });
+        const env = { ...getDefaultEnvironment(), SZG_ORIGIN: `${baseUrl}/`, SZG_DECLARATION_ID: 'repo-signin', SZG_TOKEN_FILE: tokenFile };
+        const tools = async () => (await local.listTools()).tools.map((tool) => tool.name);
+        try {
+          await local.connect(new StdioClientTransport({ command: process.execPath, args: [proxyPath], env }));
+
+          const refused = await local.callTool({ name: 'repo_status', arguments: {} });
+          assert.equal(refused.isError, true);
+          assert.match(JSON.stringify(refused.content), /Not signed in/);
+          await assert.rejects(tools(), /Not signed in/);
+
+          await signIn();
+          assert.ok((await tools()).includes('repo_status'), 'the running proxy picks the sign-in up');
+
+          const before = saved();
+          writeFileSync(tokenFile, JSON.stringify({ ...before, expiresAt: 0 }));
+          assert.ok((await tools()).includes('repo_status'), 'the same session carries on after a refresh');
+          assert.notEqual(saved().refreshToken, before.refreshToken);
+          assert.notEqual(saved().accessToken, before.accessToken);
+
+          // What a server restart does: the session is gone, the grant is not.
+          mcpState.sessions.clear();
+          assert.ok((await tools()).includes('repo_status'), 'a lost session is replaced without another login');
+
+          const authorization = authorizationOver(volume, declarations);
+          for (const { grant } of await authorization.listGrants('mcp')) {
+            assert.equal((await authorization.revokeGrant(grant.grantId, OPERATOR_ACTOR)).ok, true);
+          }
+          const revoked = await local.callTool({ name: 'repo_status', arguments: {} });
+          assert.equal(revoked.isError, true);
+          assert.match(JSON.stringify(revoked.content), /Not signed in/);
+        } finally {
+          await local.close();
+        }
+      },
+      { originIsBaseUrl: true },
+    );
+  });
+});
+
+test('S14.9 — proxy.ts login runs the sign-in, not the proxy', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const proxyPath = fileURLToPath(new URL('../mcp-proxy/proxy.ts', import.meta.url));
+  // Nothing listens on port 1, so it fails at registration, before any browser would open.
+  const result = spawnSync(process.execPath, [proxyPath, 'login'], {
+    env: { ...process.env, SZG_ORIGIN: 'http://127.0.0.1:1', SZG_DECLARATION_ID: 'repo-signin', SZG_TOKEN_FILE: path.join(process.cwd(), 'no-such-directory', 'sign-in.json') },
+    encoding: 'utf8',
+    timeout: 20_000,
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /mcp-proxy: fatal/);
 });
 
 // ---------------------------------------------------------------------------

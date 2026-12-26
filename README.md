@@ -130,6 +130,18 @@ Authorization uses OAuth with dynamic client registration:
 
 You can revoke the client at any time from the console. The tools a client sees are listed in the registry tables of [`design/20-contract.md`](design/20-contract.md#public-signatures). Examples include `repo_status`, `git_diff`, `git_commit`, `git_push`, `pr_open` and `checks_await`.
 
+### A client that only speaks stdio
+
+`src/mcp-proxy/proxy.ts` relays stdio to the same endpoint. From a clone with `npm ci` done, sign in once:
+
+```bash
+SZG_ORIGIN=http://localhost:8080 SZG_DECLARATION_ID=my-app node src/mcp-proxy/proxy.ts login
+```
+
+It opens the approval page, or prints its address. If your browser is on another machine, paste the address it ends up at back into the terminal. Then give your client `node <clone>/src/mcp-proxy/proxy.ts` as its command, with the same two variables. The proxy refreshes its tokens by itself; run `login` again if it says it is not signed in.
+
+`login` asks for `read write`. Set `SZG_SCOPE` to ask for others, for example `read write raw schedule`. Tokens are saved in a file only your user can read (on Windows, under your own `%APPDATA%`): `subzerodev-git` in `%APPDATA%` or `~/.config`, or the path in `SZG_TOKEN_FILE`. `SZG_BEARER_TOKEN`, if set, is used instead and is never refreshed.
+
 ## Day-to-day commands
 
 | Command | What it does |
