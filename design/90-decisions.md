@@ -2555,6 +2555,27 @@ Chosen: every `POST` requires a live bearer of the grant that minted the session
 Rejected: **Audience-check against the request path** — it turns S14.2's result into a `401`. **Compare the token with the one that initialized the session** — a refresh would end every session.
 Reversibility: cheap
 
+---
+
+### 2026-12-26 — The stdio proxy signs itself in and keeps its token pair in a user file
+
+Context: the proxy took a fixed `SZG_BEARER_TOKEN`, which expired with the access token, and nothing
+obtained one for it.
+
+Chosen: `proxy.ts login` runs the authorization-code flow with PKCE and a loopback redirect, and saves
+the pair in the user's configuration directory, mode `0600`, one file per server and repository.
+Refresh happens in the proxy, under a lock file, before a request when under 60 seconds remain and once
+after a `401`. Refresh tokens rotate, so the lock is what stops two proxies spending the same one. The
+default scope is `read write`; `SZG_SCOPE` widens it. `SZG_BEARER_TOKEN` still wins and is never
+refreshed. The server is unchanged.
+
+Rejected: **the SDK's `OAuthClientProvider`** — it refreshes only in answer to a `401`, with no
+single writer across processes. **An OS keychain** — a new native dependency. **Client credentials** —
+a long-lived secret that no operator approval stands behind. **Signing in from the running proxy** — a
+browser opening because an agent made a call.
+
+Reversibility: cheap
+
 ## Open
 <Things noticed mid-slice that were deliberately not acted on. Move them out or delete them; do not let this section rot.>
 
