@@ -2773,6 +2773,13 @@ A notification is not an exemption from either, and accepting one before them wo
 is a request and never a notification: one arriving without an `id` is accepted and dropped rather
 than minting a session whose result has no `id` to answer. See `design/90-decisions.md`, 2026-08-31.
 
+**A `POST` carrying no `Mcp-Session-Id` header, other than `initialize`, is answered `400` when its
+bearer is good for this resource**, with JSON-RPC error `-32000` and no session minted. Without a good
+bearer it is the `401` challenge below. The split is what lets a client that probes for a newer
+protocol with `server/discover` fall back to `initialize`: it reads a `400` as "not spoken here" and a
+`401` as a rejected credential, and stops. A session id that names no live session is still the `401`.
+See `design/90-decisions.md`, 2026-12-26.
+
 **The `GET` stream is how a held session hears that its tool list changed.** `initialize` advertises
 `capabilities.tools.listChanged: true`, and the service sends `notifications/tools/list_changed` on
 every open stream of a session in exactly two cases, and no other:

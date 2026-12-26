@@ -308,6 +308,61 @@ test('S14.1 — a bearer token whose grant is for a different resource is refuse
   });
 });
 
+test('a POST carrying no Mcp-Session-Id is refused 400 under a good bearer and 401 without one, so a client probing before initialize can fall back', async () => {
+  await withVolumeAsync(async (volume) => {
+    await withServer(volume, async ({ baseUrl, declarations, mcpState }) => {
+      await declareRepo(declarations, 'repo-probe', ['repo.read']);
+      await declareRepo(declarations, 'repo-elsewhere', ['repo.read']);
+      const operator = await operatorCookie(baseUrl);
+      const own = await fullOAuthFlow(baseUrl, 'repo-probe', ['read'], operator);
+      const foreign = await fullOAuthFlow(baseUrl, 'repo-elsewhere', ['read'], operator);
+
+      const post = (headers: Record<string, string>, message: Record<string, unknown>) =>
+        fetch(`${baseUrl}/mcp/repo-probe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ jsonrpc: '2.0', ...message }),
+        });
+      const messages: Array<[string, Record<string, unknown>]> = [
+        ['server/discover', { id: 7, method: 'server/discover' }],
+        ['tools/list', { id: 8, method: 'tools/list' }],
+        ['tools/call', { id: 9, method: 'tools/call', params: { name: 'repo_status', arguments: {} } }],
+        ['a notification', { method: 'notifications/initialized' }],
+      ];
+
+      for (const [label, message] of messages) {
+        const response = await post({ Authorization: `Bearer ${own.accessToken}` }, message);
+        assert.equal(response.status, 400, label);
+        assert.equal(response.headers.get('WWW-Authenticate'), null, `${label}: the credential is good, so there is no challenge`);
+        assert.equal(response.headers.get('Mcp-Session-Id'), null, `${label}: no session is minted`);
+        const body = (await response.json()) as { id: unknown; result?: unknown; error: { code: number; message: string } };
+        assert.equal(body.id, message.id ?? null, label);
+        assert.equal(body.result, undefined, label);
+        assert.equal(body.error.code, -32000, label);
+        assert.match(body.error.message, /Mcp-Session-Id/, label);
+      }
+
+      const refusals: Array<[string, Record<string, string>]> = [
+        ['no bearer', {}],
+        ['a garbage bearer', { Authorization: 'Bearer not-a-token' }],
+        ["another resource's bearer", { Authorization: `Bearer ${foreign.accessToken}` }],
+      ];
+      for (const [who, headers] of refusals) {
+        for (const [label, message] of messages) {
+          const response = await post(headers, message);
+          assert.equal(response.status, 401, `${who}, ${label}`);
+          assert.match(response.headers.get('WWW-Authenticate') ?? '', /resource_metadata=/, `${who}, ${label}`);
+        }
+      }
+
+      // A session id that names nothing is still a lost session, not a missing one.
+      const unknown = await post({ Authorization: `Bearer ${own.accessToken}`, 'Mcp-Session-Id': 'not-a-session' }, { id: 10, method: 'tools/list' });
+      assert.equal(unknown.status, 401);
+      assert.equal(mcpState.sessions.size, 0, 'nothing above established a session');
+    });
+  });
+});
+
 test('S14.2 — a session bound to repository A calling with repository B\'s id in the path returns authorization, not a transport error', async () => {
   await withVolumeAsync(async (volume) => {
     await withServer(volume, async ({ baseUrl, declarations }) => {
