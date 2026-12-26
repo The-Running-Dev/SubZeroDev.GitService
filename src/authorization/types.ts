@@ -1,5 +1,5 @@
 import type { ClientId, DeclarationId, Generation, GrantId, IsoUtcTimestamp, McpResourceUri, SaltedHash, Subject, TokenId } from '../shared/brands.ts';
-import type { BearerToken, HttpsUrl } from '../shared/brands.ts';
+import type { BearerToken } from '../shared/brands.ts';
 import type { McpScope, Scope } from '../contract/capabilities.ts';
 
 /** `20-contract.md` § Authorization records. */
@@ -8,7 +8,8 @@ export type TokenKind = 'access' | 'refresh';
 
 export interface OAuthClient {
   readonly clientId: ClientId;
-  readonly redirectUris: readonly HttpsUrl[];
+  /** `https`, or an `http` loopback address (RFC 8252) — not necessarily TLS. */
+  readonly redirectUris: readonly string[];
   readonly registeredAt: IsoUtcTimestamp;
   readonly revokedAt: IsoUtcTimestamp | null;
 }
@@ -51,7 +52,7 @@ export interface GrantView {
 }
 
 export interface ClientRegistrationRequest {
-  readonly redirectUris: readonly HttpsUrl[];
+  readonly redirectUris: readonly string[];
   readonly clientName: string;
 }
 

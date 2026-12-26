@@ -492,6 +492,49 @@ test('registerClient rejects an empty redirect-URI list and a non-https one, bot
   });
 });
 
+test('registerClient accepts http only for a loopback callback (RFC 8252)', async () => {
+  await migratedVolume(async (volume) => {
+    const auth = authFor(volume);
+    const register = (uri: string) => auth.registerClient({ redirectUris: [uri as never], clientName: 'x' });
+
+    for (const accepted of ['http://127.0.0.1/callback', 'http://127.0.0.1:53111/callback', 'http://[::1]:53111/callback', 'http://localhost:53111/callback']) {
+      assert.equal((await register(accepted)).ok, true, accepted);
+    }
+    for (const refused of [
+      'http://example.invalid/callback',
+      'http://127.0.0.1.example.invalid/callback',
+      'http://localhost.example.invalid/callback',
+      'http://127.0.0.2/callback',
+      'http://0.0.0.0/callback',
+      'http://user@127.0.0.1/callback',
+      'http://127.0.0.1/callback#fragment',
+      'ftp://127.0.0.1/callback',
+      'not a uri',
+    ]) {
+      const result = await register(refused);
+      assert.equal(result.ok, false, refused);
+    }
+  });
+});
+
+test('registerClient refuses a redirect URI that reads as another address than it parses to', async () => {
+  await migratedVolume(async (volume) => {
+    const auth = authFor(volume);
+    for (const refused of [
+      'https://127.0.0.1\t.attacker.invalid/callback',
+      'https://127.0.0.1\n.attacker.invalid/callback',
+      'https://client.invalid/call back',
+      ' https://client.invalid/callback',
+      'https://client.invalid/callback\u0000',
+      'https://127.0.0.1:53111@attacker.invalid/callback',
+      'https://user:secret@client.invalid/callback',
+    ]) {
+      const result = await auth.registerClient({ redirectUris: [refused as never], clientName: 'x' });
+      assert.equal(result.ok, false, JSON.stringify(refused));
+    }
+  });
+});
+
 test('getClient returns the registered client by id, and null for an unknown or made-up id', async () => {
   await migratedVolume(async (volume) => {
     const auth = authFor(volume);

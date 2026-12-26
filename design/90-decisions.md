@@ -2533,6 +2533,12 @@ Rejected: **A nullable `file` on the `file-watcher` form.** It weakens an existi
 This departs from the D18 entry (2026-09-25) and the 2026-09-22 entry, which both declined a new audit form for a file-less case because the outbox already recorded it. The difference: a tamper refusal is a known condition with no side effects, while an exception interrupts work whose effects are unknown, so the trail is the only record that the work may have half-happened. S50.2 also asks for the audit by name.
 Reversibility: cheap until S50 lands. After that, the audit form is in the hash chain and the `TerminalState` variant is observable to webhook consumers, so removing either is a visible change.
 
+### 2026-12-26 — MCP client sign-in: loopback `http` callbacks, full resource URLs, and a form-carried CSRF token
+Context: No unmodified MCP client could sign in. Registration refused the `http` loopback callback an installed client listens on; `/oauth/authorize` refused the absolute `resource` that RFC 8707 requires, and the protected-resource metadata published a relative one the official SDK rejects; and the consent form could not pass the CSRF check, which wants a header a form submission cannot set. In a real browser the page's `form-action 'self'` also blocked the redirect to the client. Tests passed because they drove the routes with hand-built requests.
+Chosen: Accept `http` redirect URIs for `127.0.0.1`, `[::1]` and `localhost`, matching any port; accept and publish the resource as a full URL on `PUBLIC_ORIGIN`, storing `/mcp/{declarationId}` as before; take the double-submit token from a hidden field on `POST /oauth/authorize` only; and name the callback's origin in that page's `form-action`. The loopback policy was approved by the owner on 2026-12-26.
+Rejected: **`https` callbacks only** — an installed client has no certificate for its own machine, so none can register. **A script that adds the header** — the page allows no script, and allowing one widens it further than a hidden field does. **Dropping the CSRF check on this route** — it is the one place a grant is approved. **`form-action` with no restriction** — naming the one registered callback is as narrow as the flow allows; a host a CSP source cannot name (an IPv6 literal, or one with `_` in it) falls back to the scheme.
+Reversibility: cheap for the form and the metadata; expensive for the loopback rule once installed clients have registered.
+
 ---
 
 ### 2026-12-26 — A `POST` with a good bearer and no `Mcp-Session-Id` is answered `400`, not `401`

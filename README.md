@@ -120,10 +120,12 @@ Each repository has its own MCP endpoint at `<publicOrigin>/mcp/<id>`. To connec
 claude mcp add --transport http my-app http://localhost:8080/mcp/my-app
 ```
 
+Use the same origin the service publishes (`PUBLIC_ORIGIN`): a client refuses to sign in to `127.0.0.1` when the service names itself `localhost`.
+
 Authorization uses OAuth with dynamic client registration:
 
 1. On first connect, the client opens an approval page in your browser.
-2. Sign in to the console in that browser, then approve the client.
+2. Sign in to the console in that browser, reload the approval page if it asked you to, then approve the client.
 3. The client receives a token scoped to that one repository and the capabilities its declaration grants.
 
 You can revoke the client at any time from the console. The tools a client sees are listed in the registry tables of [`design/20-contract.md`](design/20-contract.md#public-signatures). Examples include `repo_status`, `git_diff`, `git_commit`, `git_push`, `pr_open` and `checks_await`.

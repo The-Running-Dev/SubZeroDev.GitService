@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AddressInfo } from 'node:net';
+import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 import { systemClock, type Clock } from '../clock/clock.ts';
 import { createAudit } from '../audit/audit.ts';
@@ -29,6 +29,8 @@ import type { JsonValue } from '../contract/json.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
+import { OAuthProtectedResourceMetadataSchema, type OAuthClientInformationMixed, type OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createProxyServer } from '../mcp-proxy/proxy.ts';
 
@@ -80,7 +82,16 @@ async function buildIdentity(volume: string): Promise<OperatorIdentity> {
   return createOperatorIdentity({ volumeRoot: volume, credentialMountRoot: credentialMount, clock: systemClock, audit });
 }
 
-async function withServer<T>(volume: string, fn: (handle: ServerHandle) => Promise<T>, authorizationClock: Clock = systemClock): Promise<T> {
+async function freePort(): Promise<number> {
+  const probe = createNetServer();
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return port;
+}
+
+async function withServer<T>(volume: string, fn: (handle: ServerHandle) => Promise<T>, options: { originIsBaseUrl?: boolean; authorizationClock?: Clock } = {}): Promise<T> {
+  const port = options.originIsBaseUrl ? await freePort() : 0;
   const identity = await buildIdentity(volume);
   writeProvisioningSecret(volume, PROVISIONING_SECRET);
 
@@ -93,7 +104,7 @@ async function withServer<T>(volume: string, fn: (handle: ServerHandle) => Promi
   });
   const authorization = createAuthorization({
     volumeRoot: volume,
-    clock: authorizationClock,
+    clock: options.authorizationClock ?? systemClock,
     contractCapabilitySet: CEILING,
     ceiling: CEILING as unknown as DeploymentCeiling,
     declarations,
@@ -130,10 +141,10 @@ async function withServer<T>(volume: string, fn: (handle: ServerHandle) => Promi
     dispatchPipeline,
     contractCapabilitySet: CEILING,
     ceiling: CEILING as never,
-    origin: 'http://localhost',
+    origin: options.originIsBaseUrl ? `http://127.0.0.1:${port}` : 'http://localhost',
     mcpState,
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
   const address = server.address() as AddressInfo;
   try {
     return await fn({ baseUrl: `http://127.0.0.1:${address.port}`, declarations, mcpState });
@@ -467,7 +478,7 @@ test('a POST on a live session is refused 401 unless it carries a live bearer of
       });
       assert.equal(revoked.status, 200);
       await assertRefused('a revoked bearer', `Bearer ${refreshed.access_token}`);
-    }, clock);
+    }, { authorizationClock: clock });
   });
 });
 
@@ -1071,5 +1082,189 @@ test('S56.5 — /oauth/revoke answers 200 for an unknown token, a live one and a
       assert.equal((await revoke(accessToken)).status, 200, 'already revoked');
       assert.equal((await identityEvents(volume, 'token-revoked')).length, 1, 'only the one that changed a row is audited');
     });
+  });
+});
+
+/** The `/oauth/authorize` URL a client would open, for the sign-in tests below. */
+function authorizeUrlFor(baseUrl: string, clientId: string, overrides: Record<string, string> = {}): URL {
+  const url = new URL(`${baseUrl}/oauth/authorize`);
+  const params = {
+    client_id: clientId,
+    redirect_uri: CLIENT_REDIRECT_URI,
+    response_type: 'code',
+    code_challenge: pkce().challenge,
+    code_challenge_method: 'S256',
+    resource: '/mcp/repo-signin',
+    scope: 'read',
+    ...overrides,
+  };
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  return url;
+}
+
+/** The fields a browser would submit for the form on `html`: every hidden input, and nothing a script would add. */
+function formFields(html: string): URLSearchParams {
+  const fields = new URLSearchParams();
+  for (const match of html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)) fields.set(match[1]!, match[2]!);
+  return fields;
+}
+
+/** A native form submission: cookie, `Origin`, urlencoded body, and no `X-CSRF-Token` header. */
+function submitForm(baseUrl: string, fields: URLSearchParams, headers: Record<string, string>): Promise<Response> {
+  return fetch(`${baseUrl}/oauth/authorize`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...headers }, body: fields });
+}
+
+test('S14 — the approval form works as a browser submits it, and is refused without its token or its Origin', async () => {
+  await withVolumeAsync(async (volume) => {
+    await withServer(volume, async ({ baseUrl, declarations }) => {
+      await declareRepo(declarations, 'repo-signin', ['repo.read']);
+      const cookie = await operatorCookie(baseUrl);
+      const client = await registerClient(baseUrl);
+      const form = async () => formFields(await (await fetch(authorizeUrlFor(baseUrl, client.client_id), { headers: { Cookie: cookie } })).text());
+
+      const accepted = await submitForm(baseUrl, await form(), { Cookie: cookie, Origin: baseUrl });
+      assert.equal(accepted.status, 302, await accepted.clone().text());
+      assert.ok(new URL(accepted.headers.get('Location')!).searchParams.get('code'));
+
+      const wrong = await form();
+      wrong.set('csrf_token', 'f'.repeat(64));
+      assert.equal((await submitForm(baseUrl, wrong, { Cookie: cookie, Origin: baseUrl })).status, 403, 'a wrong token');
+      const missing = await form();
+      missing.delete('csrf_token');
+      assert.equal((await submitForm(baseUrl, missing, { Cookie: cookie, Origin: baseUrl })).status, 403, 'no token');
+      assert.equal((await submitForm(baseUrl, await form(), { Cookie: cookie })).status, 403, 'no Origin');
+      assert.equal((await submitForm(baseUrl, await form(), { Cookie: cookie, Origin: 'https://evil.invalid' })).status, 403, 'a foreign Origin');
+    });
+  });
+});
+
+test('S14 — the consent page lets the browser follow the redirect to the registered callback, and says so when signed out', async () => {
+  await withVolumeAsync(async (volume) => {
+    await withServer(volume, async ({ baseUrl, declarations }) => {
+      await declareRepo(declarations, 'repo-signin', ['repo.read']);
+      const cookie = await operatorCookie(baseUrl);
+      const cases: readonly (readonly [string, string])[] = [
+        ['https://client.invalid/callback', "form-action 'self' https://client.invalid;"],
+        ['http://127.0.0.1:53111/callback', "form-action 'self' http://127.0.0.1:53111;"],
+        ['http://localhost:53111/callback', "form-action 'self' http://localhost:53111;"],
+        // CSP host sources cannot name an IPv6 literal.
+        ['http://[::1]:53111/callback', "form-action 'self' http:;"],
+      ];
+      for (const [redirectUri, directive] of cases) {
+        const client = await registerClient(baseUrl, [redirectUri]);
+        const page = await fetch(authorizeUrlFor(baseUrl, client.client_id, { redirect_uri: redirectUri }), { headers: { Cookie: cookie } });
+        const html = await page.text();
+        assert.equal(page.status, 200, html);
+        assert.ok(page.headers.get('Content-Security-Policy')!.includes(directive), `${redirectUri}: ${page.headers.get('Content-Security-Policy')}`);
+        assert.ok(html.includes(redirectUri), 'the operator sees where the grant will be sent');
+      }
+
+      // The host named to the operator is the one the redirect will really go to.
+      const spelled = 'https://CLIENT.invalid:443/a/../callback';
+      const registered = await registerClient(baseUrl, [spelled]);
+      const shown = await (await fetch(authorizeUrlFor(baseUrl, registered.client_id, { redirect_uri: spelled }), { headers: { Cookie: cookie } })).text();
+      assert.ok(shown.includes('<strong>client.invalid</strong> (<code>https://client.invalid/callback</code>)'), shown);
+
+      const client = await registerClient(baseUrl);
+      const signedOut = await (await fetch(authorizeUrlFor(baseUrl, client.client_id))).text();
+      assert.match(signedOut, /Sign in to the console, then reload this page/);
+      const signedIn = await (await fetch(authorizeUrlFor(baseUrl, client.client_id), { headers: { Cookie: cookie } })).text();
+      assert.doesNotMatch(signedIn, /Sign in to the console/);
+    });
+  });
+});
+
+test('S14 — the resource may be named in full on this origin, and nowhere else', async () => {
+  await withVolumeAsync(async (volume) => {
+    await withServer(volume, async ({ baseUrl, declarations }) => {
+      await declareRepo(declarations, 'repo-signin', ['repo.read']);
+      const client = await registerClient(baseUrl);
+      const get = async (resource: string) => (await fetch(authorizeUrlFor(baseUrl, client.client_id, { resource }))).status;
+
+      assert.equal(await get('http://localhost/mcp/repo-signin'), 200);
+      assert.equal(await get('/mcp/repo-signin'), 200);
+      for (const refused of [
+        'https://localhost/mcp/repo-signin',
+        'http://localhost:81/mcp/repo-signin',
+        'http://evil.invalid/mcp/repo-signin',
+        'http://localhost.evil.invalid/mcp/repo-signin',
+        'http://user@localhost/mcp/repo-signin',
+        'http://localhost/mcp/repo-signin?x=1',
+        'http://localhost/mcp/repo-signin#x',
+        'http://localhost/mcp/repo-signin/',
+        '//localhost/mcp/repo-signin',
+      ]) {
+        assert.equal(await get(refused), 400, refused);
+      }
+
+      const metadata = await (await fetch(`${baseUrl}/.well-known/oauth-protected-resource/mcp/repo-signin`)).json();
+      assert.equal(OAuthProtectedResourceMetadataSchema.parse(metadata).resource, 'http://localhost/mcp/repo-signin');
+    });
+  });
+});
+
+test('S14 — a loopback callback is accepted on any port, and only the port may differ (RFC 8252 §7.3)', async () => {
+  await withVolumeAsync(async (volume) => {
+    await withServer(volume, async ({ baseUrl, declarations }) => {
+      await declareRepo(declarations, 'repo-signin', ['repo.read']);
+      const loopback = await registerClient(baseUrl, ['http://127.0.0.1:1000/callback']);
+      const hosted = await registerClient(baseUrl);
+      const get = async (clientId: string, redirectUri: string) => (await fetch(authorizeUrlFor(baseUrl, clientId, { redirect_uri: redirectUri }))).status;
+
+      assert.equal(await get(loopback.client_id, 'http://127.0.0.1:1000/callback'), 200);
+      assert.equal(await get(loopback.client_id, 'http://127.0.0.1:2000/callback'), 200);
+      for (const refused of ['http://localhost:1000/callback', 'http://127.0.0.1:1000/other', 'http://127.0.0.1:1000/callback?x=1', 'http://user@127.0.0.1:1000/callback', 'https://127.0.0.1:1000/callback', 'http://127.0.0.1:1000/callback#x']) {
+        assert.equal(await get(loopback.client_id, refused), 400, refused);
+      }
+      assert.equal(await get(hosted.client_id, 'https://client.invalid:444/callback'), 400, 'an https callback keeps the exact match');
+    });
+  });
+});
+
+test('S14 — an unmodified SDK client signs in through dynamic registration and a browser-style approval', async () => {
+  await withVolumeAsync(async (volume) => {
+    await withServer(
+      volume,
+      async ({ baseUrl, declarations }) => {
+        await declareRepo(declarations, 'repo-signin', ['repo.read']);
+        const redirectUrl = 'http://127.0.0.1:53111/callback';
+        let information: OAuthClientInformationMixed | undefined;
+        let tokens: OAuthTokens | undefined;
+        let verifier = '';
+        let authorizationUrl: URL | undefined;
+        const authProvider: OAuthClientProvider = {
+          redirectUrl,
+          clientMetadata: { redirect_uris: [redirectUrl], client_name: 'sdk client', token_endpoint_auth_method: 'none' },
+          clientInformation: () => information,
+          saveClientInformation: (value) => void (information = value),
+          tokens: () => tokens,
+          saveTokens: (value) => void (tokens = value),
+          redirectToAuthorization: (url) => void (authorizationUrl = url),
+          saveCodeVerifier: (value) => void (verifier = value),
+          codeVerifier: () => verifier,
+        };
+        const endpoint = new URL(`${baseUrl}/mcp/repo-signin`);
+        const first = new StreamableHTTPClientTransport(endpoint, { authProvider });
+        await assert.rejects(new Client({ name: 'sdk', version: '0' }, { capabilities: {} }).connect(first as Parameters<Client['connect']>[0]), UnauthorizedError);
+        assert.ok(authorizationUrl, 'the SDK reached the authorization step');
+
+        const cookie = await operatorCookie(baseUrl);
+        const page = await fetch(authorizationUrl!, { headers: { Cookie: cookie } });
+        const html = await page.text();
+        assert.equal(page.status, 200, html);
+        const approved = await submitForm(baseUrl, formFields(html), { Cookie: cookie, Origin: baseUrl });
+        assert.equal(approved.status, 302, await approved.clone().text());
+        const callback = new URL(approved.headers.get('Location')!);
+        assert.equal(callback.origin, 'http://127.0.0.1:53111');
+        await first.finishAuth(callback.searchParams.get('code')!);
+
+        const client = new Client({ name: 'sdk', version: '0' }, { capabilities: {} });
+        await client.connect(new StreamableHTTPClientTransport(endpoint, { authProvider }) as Parameters<Client['connect']>[0]);
+        const listed = await client.listTools();
+        assert.deepEqual(listed.tools.map((tool) => tool.name), ['repo_status']);
+        await client.close();
+      },
+      { originIsBaseUrl: true },
+    );
   });
 });

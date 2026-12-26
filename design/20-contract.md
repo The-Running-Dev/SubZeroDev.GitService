@@ -2441,6 +2441,13 @@ Every method here is shaped by **S6** and **S7**: a token value exists only in t
 returned at issue, and revocation writes a timestamp rather than deleting a row. Nothing in this
 interface can return a stored token value, because none is stored.
 
+**Redirect URIs.** `registerClient` accepts `https`, and `http` only for a loopback callback: host
+`127.0.0.1`, `[::1]` or `localhost`, with no fragment (RFC 8252 §7.3). Either kind is refused if it
+carries userinfo, ASCII whitespace or a control character, any of which makes it read as one address and
+redirect to another.
+`matchesRedirectUri(registered, presented)` is how `/oauth/authorize` compares a presented
+`redirect_uri` with the client's list: exact, except that a loopback callback may use any port.
+
 `revokeBearerToken` is `/oauth/revoke`'s (RFC 7009) one call: the client presents the opaque value it holds, not the `TokenId` it was never given, so revocation has to resolve by hash the same way `establishMcpSession` and `refresh` already do rather than by id.
 
 `recomputeSessionGrant` is synchronous and total, and its result is always a subset of the session
@@ -2717,7 +2724,7 @@ service passes around. `SUPPORTED_SCOPES` in that file is what fills `scopes_sup
 
 ```ts
 interface ProtectedResourceMetadata {
-  readonly resource: McpResourceUri;
+  readonly resource: string; // the absolute URL, `<origin>/mcp/{declarationId}` (RFC 9728)
   readonly authorization_servers: readonly [string];
   readonly scopes_supported: readonly McpScope[];
   readonly bearer_methods_supported: readonly ['header'];
@@ -2742,11 +2749,20 @@ interface AuthorizationServerMetadata {
 | `/.well-known/oauth-protected-resource/mcp/{declarationId}` | `GET` | none | `ProtectedResourceMetadata` for that declaration's resource URI |
 | `/.well-known/oauth-authorization-server` | `GET` | none | `AuthorizationServerMetadata`, one server for the whole instance |
 | `/oauth/register` | `POST` | none | Dynamic Client Registration (RFC 7591) — wraps `registerClient` |
-| `/oauth/authorize` | `GET`, `POST` | `GET` none (renders the consent form); `POST` operator console cookie and CSRF | The approval step; issues a short-lived, process-local authorization code bound to a PKCE `code_challenge` (S256) and the `resource` being granted. Ephemeral — a restart mid-flow means starting over, not a re-authorization of an already-connected client |
+| `/oauth/authorize` | `GET`, `POST` | `GET` none (renders the consent form); `POST` operator console cookie and CSRF, the token from `X-CSRF-Token` or the form's `csrf_token` field | The approval step; issues a short-lived, process-local authorization code bound to a PKCE `code_challenge` (S256) and the `resource` being granted. Ephemeral — a restart mid-flow means starting over, not a re-authorization of an already-connected client |
 | `/oauth/token` | `POST` | none (PKCE substitutes for a client secret) | `authorization_code` grant (with `code_verifier`) calls `issueMcpGrant`; `refresh_token` grant calls `refresh` |
 | `/oauth/revoke` | `POST` | none — the token in the form body is its own credential | Revokes the presented token via `revokeBearerToken` (RFC 7009) |
 | `/mcp/{declarationId}` | `POST` | bearer, audience-checked against the path (after `initialize`, against the session's resource) | The MCP JSON-RPC transport: `initialize`, `tools/list`, `tools/call`, and JSON-RPC notifications |
 | `/mcp/{declarationId}` | `GET` | bearer, audience-checked against the path, and the `Mcp-Session-Id` of a live session minted under that bearer's grant | The Streamable HTTP server-to-client stream (`text/event-stream`). Carries `notifications/tools/list_changed` and nothing else |
+
+**The consent form is submitted by the browser itself, which sets no header.** So `GET
+/oauth/authorize` writes the browser's CSRF cookie value into a hidden `csrf_token` field, and `POST`
+on this route alone accepts the double-submit token from the body; the `Origin` check is unchanged.
+The page's `form-action` names the client's callback origin beside `'self'`, because a browser applies
+that directive to the `302` that answers the form. The page shows the host and address the grant
+will be sent to, as parsed. A callback whose host a CSP source cannot name (an IPv6 literal, or a
+host with `_` in it) gets its scheme in `form-action` instead. The `resource` parameter may be `/mcp/{declarationId}` or the same as a full URL on
+`PUBLIC_ORIGIN`; the short form is what is stored, and any other origin is refused.
 
 **Every `POST` carries the bearer, not only `initialize`.** `Mcp-Session-Id` names a session and
 authenticates nothing. A `POST` other than `initialize` is refused with the `401` challenge below when
