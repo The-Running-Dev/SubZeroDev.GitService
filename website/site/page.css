@@ -1,0 +1,63 @@
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#faf7f2, #15130f);
+  --panel: light-dark(#f1ebe1, #1f1c17);
+  --line: light-dark(#ded4c4, #38332a);
+  --text: light-dark(#453f36, #cbc3b6);
+  --bright: light-dark(#1d1a16, #f4efe6);
+  --accent: light-dark(#a8430f, #ffab5e);
+  --mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 1.0625rem/1.65 system-ui, "Segoe UI", sans-serif; border-top: .35rem solid var(--accent); }
+a { color: var(--accent); }
+h1, h2, h3, .mark { color: var(--bright); line-height: 1.2; font-family: var(--mono); letter-spacing: -.02em; }
+h1 { font-size: clamp(2.1rem, 5vw, 3.3rem); margin: 0 0 .6em; }
+h2 { font-size: clamp(1.4rem, 3.5vw, 1.9rem); margin: 0 0 .9em; }
+h3 { font-size: 1.05rem; margin: 0 0 .4em; }
+code { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+.bar, main, footer { width: min(66rem, 100% - 2.5rem); margin-inline: auto; }
+.bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem 1.4rem; padding: 1.1rem 0; border-bottom: 1px solid var(--line); }
+.mark { display: inline-flex; align-items: center; gap: .6rem; font-weight: 700; font-size: 1.1rem; }
+nav { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; }
+nav a { text-decoration: none; }
+section { padding: 3.2rem 0; border-bottom: 1px solid var(--line); }
+.hero { display: grid; gap: 2.5rem; align-items: center; grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); }
+.hero > * { min-width: 0; }
+.eyebrow { color: var(--accent); font: 600 .85rem/1.4 var(--mono); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 1rem; }
+.lead { font-size: 1.18rem; }
+.intro { max-width: 46rem; margin: -.6rem 0 1.8rem; }
+.actions { display: flex; flex-wrap: wrap; gap: 1.4rem; align-items: center; margin: 2rem 0 0; }
+.button { background: var(--bright); color: var(--page); padding: .7rem 1.5rem; border-radius: .2rem; text-decoration: none; font-weight: 600; }
+pre { margin: 0; overflow-x: auto; background: #1d1a16; color: #e9e2d5; border: 1px solid var(--line); border-radius: .25rem; padding: 1.1rem 1.3rem; font: .85rem/1.75 var(--mono); }
+pre code { font-size: inherit; overflow-wrap: normal; }
+pre b { color: #ffab5e; }
+pre i { color: #a69d8e; font-style: normal; }
+pre em { color: #ff8f7a; font-style: normal; }
+figure { margin: 0; }
+figcaption { font-size: .9rem; margin-top: .6rem; }
+.columns { display: grid; gap: 2rem; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); }
+.columns > div { border-top: 2px solid var(--bright); padding-top: 1rem; }
+.columns p { margin: 0; }
+.gates { list-style: none; counter-reset: gate; margin: 0 0 2.4rem; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); }
+.gates li { counter-increment: gate; background: var(--panel); border: 1px solid var(--line); border-left: .3rem solid var(--accent); border-radius: .25rem; padding: 1rem 1.1rem; }
+.gates li::before { content: "0" counter(gate); display: block; color: var(--accent); font: 700 .85rem var(--mono); margin-bottom: .4rem; }
+.gates p { margin: 0; font-size: .97rem; }
+table { width: 100%; border-collapse: collapse; margin: 0 0 2.4rem; }
+th, td { text-align: left; vertical-align: top; padding: .55rem .9rem .55rem 0; border-bottom: 1px solid var(--line); }
+th { color: var(--bright); font: 600 .85rem/1.9 var(--mono); }
+td code { display: inline-block; background: var(--panel); border-radius: .2rem; padding: 0 .4rem; margin: 0 .25rem .3rem 0; }
+.edges { margin: 0; padding-left: 1.2rem; max-width: 52rem; }
+.edges li { margin-bottom: .5rem; }
+.edges li::marker { color: var(--accent); }
+section figure:not(.transcript) { margin-top: 2.2rem; }
+figure img { display: block; max-width: 100%; height: auto; background: #fff; border: 1px solid var(--line); border-radius: .25rem; }
+section > pre + p { margin-top: 1.4rem; }
+section > p + pre { margin-top: 1.4rem; }
+footer { padding: 2rem 0 3rem; font-size: .95rem; }
+/* On a phone each capability sits above its tools, so tool names are not split. */
+@media (max-width: 34rem) {
+  thead { display: none; }
+  tbody, tr, th, td { display: block; }
+  th { border: 0; padding-bottom: 0; }
+}

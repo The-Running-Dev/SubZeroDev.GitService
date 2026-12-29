@@ -547,7 +547,7 @@ Commands:
   logs     Follow the service's logs
 
 Settings live in deploy.config.json (created with defaults on first run).
-See README.md for the format.`;
+See docs/quick-start.md for the format.`;
 
 interface Paths {
   readonly config: string;
