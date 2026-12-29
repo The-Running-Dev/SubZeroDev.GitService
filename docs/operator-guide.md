@@ -1,6 +1,6 @@
 # Operator guide
 
-Definition-of-done item 20. This is the reference an operator runs the service against: how to
+This is the reference an operator runs the service against: how to
 configure a deployment, onboard a repository, provision the first operator, recover from a bad
 store or a bad image, revoke access, and what happens if the volume is lost.
 
@@ -19,7 +19,7 @@ naming which variable and why — a deployment never runs on a silently-invented
 | `GIT_COMMIT_SHA` | build-time `--build-arg` | The commit the image was built from. Reported on `/healthz` and `/version`; boot refuses to start if this cannot be resolved from either the build arg or `git rev-parse HEAD`, because an unlabelled runtime can never be verified (S22.1's own companion check depends on this). |
 | `REMOTE_HOST_ALLOWLIST` | empty (nothing may be declared) | Comma-separated remote git hosts a declaration's `cloneUrl` may name (e.g. `github.com`). |
 | `DEPLOYMENT_CEILING` | empty (no capability granted to anything) | Comma-separated capability names this deployment will ever grant, regardless of what a declaration or a grant asks for. The hard ceiling over every session. |
-| `REMOTE_OPERATIONS_PERMITTED` | `false` | Whether push, PR and other remote-mutating operations run at all. Off by default; a deployment that only wants local git and the console explicitly opts in. |
+| `REMOTE_OPERATIONS_PERMITTED` | `false` | Read only by the file watcher, which does not start unless it is `true`. It does **not** restrict MCP or HTTP calls: push and pull-request operations are governed by `DEPLOYMENT_CEILING` and the grants alone. |
 | `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_SUBJECT_ALLOWLIST` | unset (federated login disabled) | Federated console login (S31). `OIDC_ISSUER_URL` must be `https://` except against a loopback host. Local password + TOTP always works regardless of these — federated login is additive, never the only path in. |
 | `NOTIFIER_WEBHOOK_URL` | unset (no transport; outbox rows accumulate `pending`) | Where terminal-state and attention notifications are POSTed. Must be `https://`. |
 | `NOTIFIER_INTERVAL_SECONDS` | `30` | How often the outbox is drained. |
@@ -28,7 +28,7 @@ naming which variable and why — a deployment never runs on a silently-invented
 | `WATCHER_ENABLED` | `false` | Whether the file-watcher subsystem starts at all. |
 | `WATCHER_POLL_INTERVAL_SECONDS` | `15` | How often each watched inbox is polled, when enabled. |
 | `ADMISSION_MUTATION_QUEUE_DEPTH` | `32` | Depth of the global mutation-lock queue before a caller is refused `conflict` outright. |
-| `ADMISSION_CONCURRENT_WAITS_PER_SESSION` | `4` | How many `wait_*` calls one session may have outstanding at once. |
+| `ADMISSION_CONCURRENT_WAITS_PER_SESSION` | `4` | How many monitoring waits (`checks_await`) one session may have outstanding at once. |
 | `ADMISSION_CONCURRENT_LOCK_FREE_OPERATIONS` | `16` | Concurrency ceiling for operations that need no mutation lock. |
 | `DISK_WATERMARK_MAINTENANCE_PERCENT` / `DISK_WATERMARK_REFUSE_PERCENT` | `85` / `95` | Volume-usage thresholds: cross the first and a maintenance pass is requested; cross the second and operations needing space are refused outright. |
 | `MCP_ACCESS_TOKEN_TTL_SECONDS`, `MCP_REFRESH_TOKEN_TTL_SECONDS`, `OPERATOR_API_TOKEN_TTL_SECONDS` | contract defaults | Token lifetimes. Each is bounded above by ~100 years — the point past which the expiry timestamp itself stops being representable — not a policy recommendation. |
@@ -53,11 +53,15 @@ Nothing creates the first operator automatically. Before enrolment:
 
 ## Onboarding a repository
 
-Declaring a repository is console-only (or the equivalent authenticated API call), deliberately —
-this is not a GitOps-watched-directory feature. No restart, no rebuild:
+Declaring a repository takes an operator's console session, deliberately — this is not a
+GitOps-watched-directory feature. The console has no declare form, and operator API tokens are
+refused on the declaration routes: `scripts/deploy.ts` declares from its config, or you call the HTTP
+API yourself. No restart, no rebuild:
 
-1. Authenticate as an operator (console session, or an operator API token with `declaration.manage`).
-2. `POST /declarations` (or the console's "declare a repository" form) with the clone URL, the
+1. Sign in through `POST /auth/login` (subject, password and TOTP code) and keep the cookies. That
+   request and every later change need an `Origin` header naming the service's own host, and every
+   change after sign-in also needs `X-CSRF-Token`, carrying the value of the `szg_csrf` cookie.
+2. `POST /declarations` with the clone URL, the
    remote host (must be on `REMOTE_HOST_ALLOWLIST`), the credential reference to resolve from
    `CREDENTIAL_MOUNT_ROOT`, the capability grant (bounded above by `DEPLOYMENT_CEILING`), and any
    writable path prefixes. The credential reference must also be listed for that host in

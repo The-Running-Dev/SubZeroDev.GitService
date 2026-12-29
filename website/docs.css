@@ -1,0 +1,34 @@
+/* The docs use the landing page's accent and type. */
+:root {
+  --ifm-color-primary: #a8430f;
+  --ifm-color-primary-dark: #973c0e;
+  --ifm-color-primary-darker: #8f390d;
+  --ifm-color-primary-darkest: #762f0b;
+  --ifm-color-primary-light: #b94a11;
+  --ifm-color-primary-lighter: #c14d11;
+  --ifm-color-primary-lightest: #d95713;
+  --ifm-background-color: #faf7f2;
+  --ifm-navbar-background-color: #faf7f2;
+}
+[data-theme="dark"] {
+  --ifm-color-primary: #ffab5e;
+  --ifm-color-primary-dark: #ff9a40;
+  --ifm-color-primary-darker: #ff9131;
+  --ifm-color-primary-darkest: #ff7903;
+  --ifm-color-primary-light: #ffbc7c;
+  --ifm-color-primary-lighter: #ffc58d;
+  --ifm-color-primary-lightest: #ffddbd;
+  --ifm-background-color: #15130f;
+  --ifm-navbar-background-color: #15130f;
+}
+h1,
+h2,
+h3 {
+  font-family: var(--ifm-font-family-monospace);
+  letter-spacing: -0.02em;
+}
+/* Wide tables scroll inside themselves rather than widening the page. */
+.markdown table {
+  display: block;
+  overflow-x: auto;
+}

@@ -30,3 +30,7 @@ test-results/
 # Scratch copies of issue bodies, written by /track while it compares the
 # tracker against design/. Regenerable by re-running /track.
 .track-ticks/
+
+# Documentation site build state. website/build and node_modules are covered above.
+website/.docusaurus/
+website/site/dist/

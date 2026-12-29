@@ -2598,6 +2598,29 @@ a contract with two native implementations has no owning language.
 Reversibility: cheap while `SubZeroDev.MCP` publishes nothing, expensive once consumers depend on a
 published package.
 
+---
+
+### 2026-12-29 — The public site is a separate `website/` package built with Docusaurus and the shared landing-page package
+
+Context: the project had no public presentation, and Pages is configured for
+`git-service.subzerodev.com` with nothing deployed. The site needs a front page and the quick start and
+operator guide, without a second copy of either.
+
+Chosen: `website/`, its own npm package and lockfile, outside the service's dependencies and excluded
+from the image: `@docusaurus/core`, `@docusaurus/preset-classic`, `react`, `react-dom` and
+`subzerodev-platform-ui-landing-page`, the arrangement `SubZeroDev.MemoryKit` uses. It publishes
+through the shared `pages.yml` workflow in `GitHub-ActionTemplates`. The docs pages are built from
+`docs/`; the quick start moved there from `README.md`.
+
+Rejected: **hand-written HTML** — no new dependencies, but the operator guide would need a second copy
+or a converter of our own. **GitHub Pages' built-in Markdown rendering** — no front page of its own,
+and it would not fail on a broken link. **Adding the packages to the root `package.json`** — the
+service's install, image and dependency audit would carry a site generator. **Keeping the quick start
+in `README.md` and generating the site page from it** — needs a build step that cuts a file apart by
+its headings.
+
+Reversibility: cheap
+
 ## Open
 <Things noticed mid-slice that were deliberately not acted on. Move them out or delete them; do not let this section rot.>
 
