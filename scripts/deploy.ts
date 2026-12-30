@@ -248,7 +248,7 @@ export function configWarnings(config: DeployConfig): string[] {
   for (const repo of config.repositories) {
     const remote = repo.capabilities.filter((c) => remoteCapabilities.has(c));
     if (remote.length > 0 && !config.remoteOperations) {
-      warnings.push(`${repo.id}: grants ${remote.join(', ')} but remoteOperations is false, so push and pull-request operations will be refused`);
+      warnings.push(`${repo.id}: grants ${remote.join(', ')} and remoteOperations is false, which only stops the file watcher: push and pull-request calls are still allowed. Remove these grants to block them`);
     }
     if (repo.host === 'generic' && repo.capabilities.some((c) => c.startsWith('host.'))) {
       warnings.push(`${repo.id}: host.* capabilities have no effect on a generic host`);

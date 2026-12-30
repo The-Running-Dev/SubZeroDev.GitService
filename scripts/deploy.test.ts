@@ -212,7 +212,7 @@ test('configWarnings flags remote capabilities without remote operations, and ho
     ],
   }));
   assert.equal(warnings.length, 2, warnings.join('; '));
-  assert.match(warnings[0] ?? '', /a: grants git\.remote\.write but remoteOperations is false/);
+  assert.match(warnings[0] ?? '', /a: grants git\.remote\.write and remoteOperations is false.*still allowed/);
   assert.match(warnings[1] ?? '', /b: host\.\* capabilities have no effect/);
   assert.deepEqual(configWarnings(accepted({ remoteOperations: true, repositories: [{ id: 'a', cloneUrl: 'https://github.com/o/a.git', capabilities: ['git.remote.write'] }] })), []);
 });
