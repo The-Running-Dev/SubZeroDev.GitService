@@ -101,10 +101,20 @@ export interface PullRequestOverview {
   readonly deletions: number;
 }
 
+export interface PrDashboardInput {
+  readonly includeActivity?: boolean;
+}
+
+export interface PrActivity {
+  readonly weeks: readonly { readonly start: string; readonly opened: number; readonly merged: number }[];
+  readonly medianMergeHours: number | null;
+}
+
 export interface PrDashboardData {
   readonly base: string;
   readonly merged: PullRequestOverview | null;
   readonly open: PullRequestOverview | null;
+  readonly activity?: PrActivity | null;
 }
 
 export interface PrDiffData {

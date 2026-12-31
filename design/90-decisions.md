@@ -2693,3 +2693,17 @@ Chosen: Send S256 PKCE with operator authorization requests and keep each verifi
 Rejected: Disabling the issuer's PKCE requirement would remove the code binding. Persisting verifiers would keep abandoned sign-ins across restarts without making them necessary to recover.
 
 Reversibility: cheap
+
+### 2026-12-31 — Use repository history for dashboard charts
+
+Context: The console needs selectable charts for each repository and can derive the first charts
+from the managed clone and GitHub's PR history.
+
+Chosen: Derive the calendar from the bounded history used for commit details. Use an opt-in on
+`pr_dashboard` for PR activity so existing callers do not incur more GitHub reads. Store chart
+preferences per declaration in the browser.
+
+Rejected: Always reading activity would add GitHub requests for callers who only need the latest
+PRs. Server-side preferences would introduce a migration for a presentation choice.
+
+Reversibility: cheap

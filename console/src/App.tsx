@@ -91,7 +91,7 @@ export function App({ views = [] }: AppProps) {
     return <ParkedOperations onSignedOut={() => setScreen('login')} onBack={() => setScreen('landing')} />;
   }
   if (typeof screen === 'object' && screen.kind === 'dashboard') {
-    return <RepositoryDashboard row={screen.row} onBack={() => setScreen('landing')} onSignedOut={() => setScreen('login')} />;
+    return <RepositoryDashboard key={screen.row.declaration.id} row={screen.row} onBack={() => setScreen('landing')} onSignedOut={() => setScreen('login')} />;
   }
   if (typeof screen === 'object' && screen.kind === 'registered-view') {
     const view = views.find((v) => v.id === screen.viewId);

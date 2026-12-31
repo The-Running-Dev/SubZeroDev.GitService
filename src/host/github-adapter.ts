@@ -7,6 +7,7 @@ import type { CredentialBinding, Exec, ExecResult } from '../exec/exec.ts';
 import { ok, err, type Outcome } from '../shared/outcome.ts';
 import { diffPreview, PATCH_PREVIEW_BYTES } from '../shared/diff-preview.ts';
 import { hostError, type HostError } from './errors.ts';
+import { pullActivityQuery, readPullRequestActivity } from './github-activity.ts';
 import { createPublicGitHubReader } from './github-public.ts';
 import type {
   CheckStatus,
@@ -34,7 +35,7 @@ export interface HostAdapter {
   createPullRequest(ctx: CallContext, input: CreatePullRequestInput): Promise<Outcome<PullRequestRef, HostError>>;
   readPullRequest(ctx: CallContext, number: number): Promise<Outcome<PullRequestStatus, HostError>>;
   listPullRequests(ctx: CallContext, state: PullRequestState | null): Promise<Outcome<readonly PullRequestStatus[], HostError>>;
-  readPrDashboard(ctx: CallContext): Promise<Outcome<PrDashboardData, HostError>>;
+  readPrDashboard(ctx: CallContext, includeActivity?: boolean): Promise<Outcome<PrDashboardData, HostError>>;
   readPrDiff(ctx: CallContext, number: number): Promise<Outcome<PrDiffData, HostError>>;
   readPullRequestComments(ctx: CallContext, number: number): Promise<Outcome<readonly HostComment[], HostError>>;
   enableAutoMerge(ctx: CallContext, number: number, expectedHeadSha: GitSha | null): Promise<Outcome<void, HostError>>;
@@ -514,11 +515,12 @@ export function createGitHubAdapter(deps: GitHubAdapterDependencies): HostAdapte
       return ok(statuses);
     },
 
-    async readPrDashboard(ctx): Promise<Outcome<PrDashboardData, HostError>> {
+    async readPrDashboard(ctx, includeActivity): Promise<Outcome<PrDashboardData, HostError>> {
       const base = await deps.baseBranchFor?.(ctx);
       if (!base) return err(hostError({ code: 'not-found', resource: 'base branch' }, "could not resolve this declaration's base branch"));
+      const activityAt = includeActivity ? deps.clock.now() : undefined;
       const publicRepo = await deps.publicRepositoryFor?.(ctx);
-      if (publicRepo) return publicGitHub.dashboard(publicRepo, base, ctx.signal);
+      if (publicRepo) return publicGitHub.dashboard(publicRepo, base, ctx.signal, activityAt);
 
       const invalid = () => err(hostError({ code: 'server-error', status: 502, attempts: 1 }, 'GitHub returned an invalid pull request overview'));
       let open: PullRequestOverview | null = null;
@@ -566,7 +568,13 @@ export function createGitHubAdapter(deps: GitHubAdapterDependencies): HostAdapte
         cursor = nextCursor;
       } while (!ctx.signal.aborted);
       if (ctx.signal.aborted) return err(hostError({ code: 'unreachable' }, 'the pull request overview was cancelled'));
-      return ok({ base, merged, open });
+      if (activityAt === undefined) return ok({ base, merged, open });
+      const activity = await readPullRequestActivity(activityAt, async (page) => {
+        const result = await gh(ctx, 'read', ['api', `repos/{owner}/{repo}/pulls?${pullActivityQuery(base, page)}`,
+          '--jq', 'map({number,created_at,updated_at,merged_at})']);
+        return result.ok ? parseJson(result.value.stdout) : null;
+      }, ctx.signal);
+      return ok({ base, merged, open, activity });
     },
 
     async readPrDiff(ctx, number): Promise<Outcome<PrDiffData, HostError>> {

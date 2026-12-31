@@ -460,28 +460,47 @@ test('S18.12/S18.13/S18.10/S18.2/S31.4/S31.5/S32.1/S32.2/S32.3/S32.4/S33.2/S33.3
 
   // S67. Use the real managed clone and registry reads. Stub only the
   // GitHub-backed tool responses at the browser boundary to keep CI offline.
-  const dashboardDeclaration = await page.evaluate(async ({ id, cloneUrl }) => {
+  const dashboardDeclarations = await page.evaluate(async ({ id, cloneUrl }) => {
     const csrfToken = document.cookie.match(/(?:^|; )szg_csrf=([^;]+)/)?.[1] ?? '';
-    const response = await fetch('/declarations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-      body: JSON.stringify({
-        id, cloneUrl, host: 'github', credentialRef: 'unused', capabilityGrant: ['repo.read', 'host.pr.read'],
-        writablePathPrefixes: [], pinned: false, fileWatcher: null,
-        identity: { gitUserName: 'e2e', gitUserEmail: 'e2e@example.com' },
-      }),
-    });
-    return { status: response.status, body: await response.text() };
+    return Promise.all([
+      { id, host: 'github', capabilityGrant: ['repo.read', 'host.pr.read'] },
+      { id: 'e2e-chart-preferences', host: 'generic', capabilityGrant: ['repo.read'] },
+    ].map(async (repository) => {
+      const response = await fetch('/declarations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+        body: JSON.stringify({
+          ...repository, cloneUrl, credentialRef: 'unused', writablePathPrefixes: [], pinned: false, fileWatcher: null,
+          identity: { gitUserName: 'e2e', gitUserEmail: 'e2e@example.com' },
+        }),
+      });
+      return { status: response.status, body: await response.text() };
+    }));
   }, { id: E2E_PARKED_OBSERVABLE_DECLARATION, cloneUrl: E2E_DASHBOARD_REMOTE_URL });
-  expect(dashboardDeclaration.status, dashboardDeclaration.body).toBe(201);
-  const totals = { changedFiles: 2, additions: 10, deletions: 1 };
-  await page.route('**/tools/pr_dashboard', (route) => route.fulfill({ json: {
-    ok: true, data: {
-      base: 'main',
-      merged: { ...totals, number: 12, title: 'Release notes', url: 'https://github.com/octocat/dashboard-fixture/pull/12', at: '2026-12-20T00:00:00Z' },
-      open: { ...totals, number: 13, title: 'Update docs', url: 'https://github.com/octocat/dashboard-fixture/pull/13', at: '2026-12-23T00:00:00Z' },
-    },
+  for (const declaration of dashboardDeclarations) expect(declaration.status, declaration.body).toBe(201);
+  await page.route('**/declarations/e2e-chart-preferences/tools/git_log', (route) => route.fulfill({ json: {
+    ok: true, data: { ref: 'origin/main', commits: [] },
   } }));
+  const totals = { changedFiles: 2, additions: 10, deletions: 1 };
+  const prInputs: unknown[] = [];
+  await page.route('**/tools/pr_dashboard', (route) => {
+    const input = route.request().postDataJSON();
+    prInputs.push(input);
+    return route.fulfill({ json: {
+      ok: true, data: {
+        base: 'main',
+        merged: { ...totals, number: 12, title: 'Release notes', url: 'https://github.com/octocat/dashboard-fixture/pull/12', at: '2026-12-20T00:00:00Z' },
+        open: { ...totals, number: 13, title: 'Update docs', url: 'https://github.com/octocat/dashboard-fixture/pull/13', at: '2026-12-23T00:00:00Z' },
+        ...(input.includeActivity ? { activity: {
+          weeks: [
+            { start: '2026-12-01', opened: 4, merged: 3 }, { start: '2026-12-08', opened: 2, merged: 0 },
+            { start: '2026-12-15', opened: 0, merged: 1 }, { start: '2026-12-22', opened: 1, merged: 2 },
+          ],
+          medianMergeHours: 19.5,
+        } } : {}),
+      },
+    } });
+  });
   await page.route('**/tools/pr_diff', (route) => {
     expect(route.request().postDataJSON()).toEqual({ number: 13 });
     return route.fulfill({ json: { ok: true, data: { patch: { text: '+New documentation\n', truncated: true } } } });
@@ -495,12 +514,25 @@ test('S18.12/S18.13/S18.10/S18.2/S31.4/S31.5/S32.1/S32.2/S32.3/S32.4/S33.2/S33.3
   await expect(history.getByText('initial', { exact: true })).toBeVisible();
   await expect(history.getByText('+1', { exact: true })).toBeVisible();
   await expect(history.getByRole('list', { name: 'Daily commit counts' }).getByRole('listitem')).toHaveCount(14);
+  const author = history.getByRole('combobox', { name: 'Author' });
+  await author.selectOption({ index: 1 });
+  await expect(history.getByRole('heading', { name: 'Commits by selected author' })).toBeVisible();
+  const activeDay = history.getByRole('button', { name: / · 1 commit$/ });
+  await activeDay.click();
+  await expect(activeDay).toHaveAttribute('aria-pressed', 'true');
+  await expect(history.getByRole('heading', { name: 'Selected commit' })).toBeVisible();
+  await history.getByRole('button', { name: /initial/ }).click();
   await history.getByRole('button', { name: 'View commit diff' }).click();
   await expect(history.getByLabel('Unified diff')).toContainText('+fixture');
+  await history.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(activeDay).toHaveAttribute('aria-pressed', 'false');
 
   const prs = page.getByRole('region', { name: 'Pull requests' });
   await expect(prs.getByRole('link', { name: '#12 Release notes' })).toBeVisible();
   await expect(prs.getByRole('link', { name: '#13 Update docs' })).toBeVisible();
+  await expect(prs.getByRole('list', { name: 'Weekly pull request counts' }).getByRole('listitem')).toHaveCount(4);
+  await expect(prs.getByText('19.5 hr', { exact: true })).toBeVisible();
+  expect(prInputs.at(-1)).toEqual({ includeActivity: true });
   await prs.getByRole('button', { name: 'View PR #13 diff' }).click();
   await expect(prs.getByLabel('Unified diff')).toContainText('+New documentation');
   await expect(prs.getByText('Large diff. Showing the beginning of the patch.')).toBeVisible();
@@ -508,6 +540,36 @@ test('S18.12/S18.13/S18.10/S18.2/S31.4/S31.5/S32.1/S32.2/S32.3/S32.4/S33.2/S33.3
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('heading', { name: E2E_PARKED_OBSERVABLE_DECLARATION })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  const menu = page.getByText('Add chart', { exact: true });
+  const calendarChoice = page.getByRole('checkbox', { name: 'Activity calendar' });
+  const activityChoice = page.getByRole('checkbox', { name: 'Pull request activity' });
+  await menu.click();
+  await calendarChoice.uncheck();
+  await activityChoice.uncheck();
+  await expect(prs.getByRole('link', { name: '#13 Update docs' })).toBeVisible();
+  await expect(prs.getByRole('heading', { name: 'Pull request activity' })).toHaveCount(0);
+  expect(prInputs.at(-1)).toEqual({});
+
+  await page.reload();
+  await page.getByTestId(`declaration-row-${E2E_PARKED_OBSERVABLE_DECLARATION}`).click();
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await menu.click();
+  await expect(calendarChoice).not.toBeChecked();
+  await expect(activityChoice).not.toBeChecked();
+  await activityChoice.check();
+  await expect(prs.getByRole('heading', { name: 'Pull request activity' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Back to repositories' }).click();
+  await page.getByTestId('declaration-row-e2e-chart-preferences').click();
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await menu.click();
+  await expect(calendarChoice).toBeChecked();
+  await expect(activityChoice).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to repositories' }).click();
+  await page.getByTestId(`declaration-row-${E2E_PARKED_OBSERVABLE_DECLARATION}`).click();
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+
   await page.unroute('**/tools/pr_dashboard');
   await page.route('**/tools/pr_dashboard', (route) => route.fulfill({
     status: 502, json: { ok: false, summary: 'GitHub unavailable' },
