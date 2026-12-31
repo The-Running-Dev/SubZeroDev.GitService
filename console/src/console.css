@@ -115,7 +115,8 @@ body:has(> #root > .git-console) {
   background: var(--console-bg);
 }
 
-.console-sign-in__methods button {
+.git-console .console-sign-in__methods button {
+  min-height: 40px;
   padding: .45rem .2rem;
   border-color: transparent;
   background: transparent;
@@ -127,6 +128,12 @@ body:has(> #root > .git-console) {
   border-color: #3c526a;
   background: #253952;
   color: var(--console-ink);
+}
+
+@media (max-width: 360px) {
+  .console-sign-in__methods {
+    grid-template-columns: 1fr;
+  }
 }
 
 .console-sign-in fieldset {
