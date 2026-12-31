@@ -1,4 +1,5 @@
 import type { BranchName, GitSha, HttpsUrl, IsoUtcTimestamp } from '../shared/brands.ts';
+import type { DiffPreview } from '../shared/diff-preview.ts';
 
 /**
  * Type only. The host adapter (L2) that produces these is S10; `WatchedFileOutcome`
@@ -88,6 +89,26 @@ export interface PrListInput {
 
 export interface PrListData {
   readonly pullRequests: readonly PullRequestStatus[];
+}
+
+export interface PullRequestOverview {
+  readonly number: number;
+  readonly title: string;
+  readonly url: string;
+  readonly at: string;
+  readonly changedFiles: number;
+  readonly additions: number;
+  readonly deletions: number;
+}
+
+export interface PrDashboardData {
+  readonly base: string;
+  readonly merged: PullRequestOverview | null;
+  readonly open: PullRequestOverview | null;
+}
+
+export interface PrDiffData {
+  readonly patch: DiffPreview;
 }
 
 export interface PrCommentsInput {

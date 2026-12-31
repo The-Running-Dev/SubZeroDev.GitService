@@ -1,0 +1,276 @@
+.repo-dashboard {
+  --ink: #e7edf4;
+  --muted: #9daabd;
+  --border: #2a384a;
+  --panel: #151f2c;
+  --link: #9ec7fa;
+  --green: #67d9a1;
+  --red: #f3a1a0;
+  box-sizing: border-box;
+  min-height: calc(100vh - 16px);
+  padding: clamp(16px, 4vw, 52px);
+  background: #0e1621;
+  color: var(--ink);
+  font: 15px/1.5 system-ui, sans-serif;
+}
+
+.repo-dashboard :is(h1, h2, h3, p, figure, dl, dd) {
+  margin: 0;
+}
+
+.repo-dashboard :is(h1, h2, h3, p, a, code) {
+  overflow-wrap: anywhere;
+}
+
+.repo-dashboard h1 {
+  margin-top: 12px;
+  font-size: clamp(1.7rem, 3.5vw, 2.8rem);
+  line-height: 1.15;
+  letter-spacing: -.035em;
+}
+
+.repo-dashboard h2 {
+  font-size: 1.25rem;
+  letter-spacing: -.015em;
+}
+
+.repo-dashboard h3 {
+  color: var(--muted);
+  font-size: .92rem;
+}
+
+.repo-dashboard a {
+  color: var(--link);
+  text-underline-offset: .15em;
+}
+
+.repo-dashboard button {
+  padding: 7px 12px;
+  font: inherit;
+  color: var(--ink);
+  background: #1b2a3d;
+  border: 1px solid #3c526a;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.repo-dashboard button:hover {
+  background: #253952;
+}
+
+.repo-dashboard :is(button, a, pre):focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 3px;
+}
+
+.repo-dashboard__header,
+.repo-dashboard__columns {
+  max-width: 1340px;
+  margin-inline: auto;
+}
+
+.repo-dashboard__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 20px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--border);
+}
+
+.repo-dashboard__columns {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.repo-dashboard__section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.repo-dashboard__section-header p,
+.repo-dashboard__meta,
+.repo-dashboard__activity p {
+  color: var(--muted);
+  font-size: .85rem;
+}
+
+.repo-dashboard__card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  justify-items: start;
+  gap: 8px;
+  padding: clamp(14px, 2.2vw, 24px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.repo-dashboard__subject {
+  font-size: 1.12rem;
+  line-height: 1.35;
+  font-weight: 650;
+}
+
+.repo-dashboard__stats,
+.repo-dashboard__chart,
+.repo-dashboard__patch,
+.repo-dashboard__commits {
+  width: 100%;
+}
+
+.repo-dashboard__stats {
+  margin-block: 8px;
+}
+
+.repo-dashboard__stats dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.repo-dashboard__stats dt {
+  color: var(--muted);
+  font-size: .8rem;
+}
+
+.repo-dashboard__stats dd {
+  overflow-wrap: anywhere;
+  font-size: 1.25rem;
+  font-weight: 650;
+}
+
+.repo-dashboard__positive { color: var(--green); }
+.repo-dashboard__negative { color: var(--red); }
+
+.repo-dashboard__line-bar {
+  height: 5px;
+  margin-top: 10px;
+  overflow: hidden;
+  background: var(--red);
+  border-radius: 6px;
+}
+
+.repo-dashboard__line-bar span {
+  display: block;
+  height: 100%;
+  background: var(--green);
+}
+
+.repo-dashboard__chart {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: clamp(2px, 1vw, 8px);
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.repo-dashboard__chart li {
+  display: grid;
+  gap: 4px;
+  text-align: center;
+  color: var(--muted);
+  font-size: .74rem;
+}
+
+.repo-dashboard__chart-track {
+  display: flex;
+  align-items: end;
+  height: 80px;
+  background: #1d2b3c;
+  border-radius: 3px;
+}
+
+.repo-dashboard__chart-track span {
+  width: 100%;
+  border-radius: 3px;
+  background: #76aef7;
+}
+
+.repo-dashboard__chart-range {
+  justify-self: end;
+}
+
+.repo-dashboard__commits {
+  box-sizing: border-box;
+  max-height: 22rem;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+}
+
+.repo-dashboard__commits li + li {
+  margin-top: 4px;
+}
+
+.repo-dashboard__commits button {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px 10px;
+  width: 100%;
+  background: transparent;
+  border-color: transparent;
+  text-align: left;
+}
+
+.repo-dashboard__commits button[aria-pressed='true'] {
+  background: #20344c;
+  border-color: #3c526a;
+}
+
+.repo-dashboard__commits button:hover {
+  background: #253952;
+}
+
+.repo-dashboard__commits button span {
+  overflow-wrap: anywhere;
+}
+
+.repo-dashboard__commits time {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: .78rem;
+}
+
+.repo-dashboard__patch pre {
+  max-height: 24rem;
+  margin: 4px 0 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #0e1621;
+  font: .81rem/1.6 ui-monospace, monospace;
+}
+
+.repo-dashboard__patch code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  padding-block: 6px;
+}
+
+.repo-dashboard__patch code span {
+  display: block;
+  min-height: 1em;
+  padding-inline: 8px;
+}
+
+.repo-dashboard__patch [data-kind='header'] { color: var(--link); }
+.repo-dashboard__patch [data-kind='addition'] { color: var(--green); background: #162f2b; }
+.repo-dashboard__patch [data-kind='deletion'] { color: var(--red); background: #39232b; }
+
+@media (max-width: 800px) {
+  .repo-dashboard__columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,6 +1,7 @@
 import type { BranchName, GitSha, IsoUtcTimestamp, PathPrefix, RepoRelativePath } from '../shared/brands.ts';
 import type { CloneUrl } from '../shared/brands.ts';
 import type { ReadStamp } from '../result/envelope.ts';
+import type { DiffPreview } from '../shared/diff-preview.ts';
 
 /** `20-contract.md` § L2 — git operations, S6's resolution of U1 for the five read operations. */
 
@@ -39,6 +40,21 @@ export interface GitLogData {
   readonly ref: BranchName;
   readonly commits: readonly GitLogEntry[];
   readonly readStamp: ReadStamp;
+}
+
+export interface ChangeTotals {
+  readonly changedFiles: number;
+  readonly additions: number;
+  readonly deletions: number;
+}
+
+export interface GitCommitChangesInput {
+  readonly sha: string;
+  readonly includePatch?: boolean;
+}
+
+export interface GitCommitChangesData extends ChangeTotals {
+  readonly patch: DiffPreview | null;
 }
 
 export interface BranchesInput {}

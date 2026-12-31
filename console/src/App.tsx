@@ -1,5 +1,5 @@
 import { createElement, useEffect, useState } from 'react';
-import { api, type SessionEnvelope } from './api.ts';
+import { api, type DeclarationListRow, type SessionEnvelope } from './api.ts';
 import { Enrol } from './Enrol.tsx';
 import { Login } from './Login.tsx';
 import { Landing } from './Landing.tsx';
@@ -8,6 +8,7 @@ import { Grants } from './Grants.tsx';
 import { Audit } from './Audit.tsx';
 import { Health } from './Health.tsx';
 import { ParkedOperations } from './ParkedOperations.tsx';
+import { RepositoryDashboard } from './RepositoryDashboard.tsx';
 import type { ConsoleViewRegistration } from './view-registry.ts';
 
 type BuiltinScreen = 'loading' | 'enrol' | 'login' | 'totp-reenrol' | 'landing' | 'grants' | 'audit' | 'health' | 'parked-operations';
@@ -25,7 +26,7 @@ interface RegisteredViewScreen {
   readonly declarationId: string;
 }
 
-type Screen = BuiltinScreen | RegisteredViewScreen;
+type Screen = BuiltinScreen | RegisteredViewScreen | { readonly kind: 'dashboard'; readonly row: DeclarationListRow };
 
 export interface AppProps {
   readonly views?: readonly ConsoleViewRegistration[];
@@ -81,6 +82,9 @@ export function App({ views = [] }: AppProps) {
   if (screen === 'parked-operations') {
     return <ParkedOperations onSignedOut={() => setScreen('login')} onBack={() => setScreen('landing')} />;
   }
+  if (typeof screen === 'object' && screen.kind === 'dashboard') {
+    return <RepositoryDashboard row={screen.row} onBack={() => setScreen('landing')} onSignedOut={() => setScreen('login')} />;
+  }
   if (typeof screen === 'object' && screen.kind === 'registered-view') {
     const view = views.find((v) => v.id === screen.viewId);
     // Unreachable through `onNavigateView`, which only ever names a view
@@ -104,6 +108,7 @@ export function App({ views = [] }: AppProps) {
       onNavigateAudit={() => setScreen('audit')}
       onNavigateHealth={() => setScreen('health')}
       onNavigateParkedOperations={() => setScreen('parked-operations')}
+      onNavigateDashboard={(row) => setScreen({ kind: 'dashboard', row })}
       onNavigateView={(viewId, declarationId) => setScreen({ kind: 'registered-view', viewId, declarationId })}
     />
   );

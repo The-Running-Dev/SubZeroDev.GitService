@@ -109,9 +109,9 @@ test('S35.2/S35.3 — the union of base and example-consumer declarations compil
   assert.equal(unionResult.ok, true);
   if (!baseResult.ok || !unionResult.ok) return;
 
-  assert.equal(PRODUCTION_TOOL_DECLARATIONS.length, 25, 'base tool count');
+  assert.equal(PRODUCTION_TOOL_DECLARATIONS.length, 28, 'base tool count');
   assert.equal(EXTRA_TOOL_DECLARATIONS.length, 1, 'example-consumer extra tool count');
-  assert.equal(unionResult.value.registry.entries.length, 26, 'union registry carries both counts, one entry list');
+  assert.equal(unionResult.value.registry.entries.length, 29, 'union registry carries both counts, one entry list');
   assert.notEqual(unionResult.value.fingerprint, baseResult.value.fingerprint, "the derived fingerprint differs from the base image's own");
 });
 
@@ -125,8 +125,8 @@ test("S39.7 — a session of the 'mcp' profile against the example consumer's de
   const baseMcp = captureToolParity(baseResult.value.registry).find((s) => s.profile === 'mcp')!;
   const derivedMcp = captureToolParity(unionResult.value.registry).find((s) => s.profile === 'mcp')!;
 
-  assert.equal(baseMcp.tools.length, 25, "the base image's own mcp tool count, unaffected by the consumer's extension");
-  assert.equal(derivedMcp.tools.length, 26, "the derived image's mcp tool count — exactly one more than the base's");
+  assert.equal(baseMcp.tools.length, 28, "the base image's own mcp tool count, unaffected by the consumer's extension");
+  assert.equal(derivedMcp.tools.length, 29, "the derived image's mcp tool count — exactly one more than the base's");
   assert.ok(!baseMcp.tools.some((t) => t.name === 'example_note_echo'), 'absent from the base — it has no content.* capability at all');
   assert.ok(derivedMcp.tools.some((t) => t.name === 'example_note_echo'), "S39: present once content.exampleNote.read reaches mcp via the 'read' scope — zero visible before this slice");
 });

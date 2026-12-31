@@ -13,5 +13,6 @@ export const E2E_CREDENTIAL_MOUNT_ROOT = path.join(tmpdir(), 'szg-e2e-credential
 /** S34 — seeded by `run-server.ts` before the server starts, driven from the console by `console.spec.ts`. */
 export const E2E_PARKED_UNOBSERVABLE_DECLARATION = 'e2e-repo';
 export const E2E_PARKED_OBSERVABLE_DECLARATION = 'e2e-repo-parked';
+export const E2E_DASHBOARD_REMOTE_URL = 'https://github.com/octocat/dashboard-fixture.git';
 export const E2E_FAILING_CREDENTIAL_REF = 'e2e-seed-credential';
 export const E2E_FAILING_CREDENTIAL_DECLARATION = 'e2e-repo';

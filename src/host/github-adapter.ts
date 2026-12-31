@@ -5,12 +5,16 @@ import type { HostKind } from '../contract/capabilities.ts';
 import type { Clock } from '../clock/clock.ts';
 import type { CredentialBinding, Exec, ExecResult } from '../exec/exec.ts';
 import { ok, err, type Outcome } from '../shared/outcome.ts';
+import { diffPreview, PATCH_PREVIEW_BYTES } from '../shared/diff-preview.ts';
 import { hostError, type HostError } from './errors.ts';
 import type {
   CheckStatus,
   CreatePullRequestInput,
   DeployStatus,
   HostComment,
+  PrDashboardData,
+  PrDiffData,
+  PullRequestOverview,
   PullRequestRef,
   PullRequestState,
   PullRequestStatus,
@@ -29,6 +33,8 @@ export interface HostAdapter {
   createPullRequest(ctx: CallContext, input: CreatePullRequestInput): Promise<Outcome<PullRequestRef, HostError>>;
   readPullRequest(ctx: CallContext, number: number): Promise<Outcome<PullRequestStatus, HostError>>;
   listPullRequests(ctx: CallContext, state: PullRequestState | null): Promise<Outcome<readonly PullRequestStatus[], HostError>>;
+  readPrDashboard(ctx: CallContext): Promise<Outcome<PrDashboardData, HostError>>;
+  readPrDiff(ctx: CallContext, number: number): Promise<Outcome<PrDiffData, HostError>>;
   readPullRequestComments(ctx: CallContext, number: number): Promise<Outcome<readonly HostComment[], HostError>>;
   enableAutoMerge(ctx: CallContext, number: number, expectedHeadSha: GitSha | null): Promise<Outcome<void, HostError>>;
   readChecks(ctx: CallContext, ref: GitSha): Promise<Outcome<readonly CheckStatus[], HostError>>;
@@ -192,6 +198,34 @@ function stringField(record: Record<string, unknown>, name: string): string | nu
 
 const PR_VIEW_FIELDS = 'number,url,headRefName,headRefOid,baseRefOid,state,mergeCommit,mergeable,autoMergeRequest';
 
+const PR_DASHBOARD_QUERY = `
+query($owner: String!, $repo: String!, $base: String!, $cursor: String, $initial: Boolean!) {
+  repository(owner: $owner, name: $repo) {
+    open: pullRequests(baseRefName: $base, states: OPEN, first: 1, orderBy: {field: CREATED_AT, direction: DESC}) @include(if: $initial) {
+      nodes { ...Overview createdAt }
+    }
+    merged: pullRequests(baseRefName: $base, states: MERGED, first: 25, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { endCursor hasNextPage }
+      nodes { ...Overview mergedAt updatedAt }
+    }
+  }
+}
+fragment Overview on PullRequest { number title url changedFiles additions deletions }
+`;
+
+function pullRequestOverview(value: unknown, dateField: 'createdAt' | 'mergedAt'): PullRequestOverview | null {
+  const record = asRecord(value);
+  if (!record) return null;
+  const { number, title, url, changedFiles, additions, deletions } = record;
+  const at = record[dateField];
+  if (
+    typeof number !== 'number' || typeof title !== 'string' || typeof url !== 'string' ||
+    typeof at !== 'string' || !Number.isFinite(Date.parse(at)) || typeof changedFiles !== 'number' ||
+    typeof additions !== 'number' || typeof deletions !== 'number'
+  ) return null;
+  return { number, title, url, at, changedFiles, additions, deletions };
+}
+
 function pullRequestStatusFrom(record: Record<string, unknown>): PullRequestStatus | null {
   const number = typeof record.number === 'number' ? record.number : null;
   const url = stringField(record, 'url');
@@ -294,6 +328,7 @@ export function createGitHubAdapter(deps: GitHubAdapterDependencies): HostAdapte
     ctx: CallContext,
     kind: CallKind,
     argv: readonly string[],
+    stdoutPrefixBytes?: number,
   ): Promise<Outcome<ExecResult, HostError>> {
     if (ctx.cloneRoot === null) {
       return err(hostError({ code: 'not-found', resource: 'clone' }, 'no clone is materialised for this declaration, so no host repository can be inferred'));
@@ -331,6 +366,7 @@ export function createGitHubAdapter(deps: GitHubAdapterDependencies): HostAdapte
         timeoutSeconds,
         credential: credential,
         signal: ctx.signal,
+        ...(stdoutPrefixBytes === undefined ? {} : { stdoutPrefixBytes }),
       }));
 
       if (result.ok) return ok(result.value);
@@ -472,6 +508,64 @@ export function createGitHubAdapter(deps: GitHubAdapterDependencies): HostAdapte
         if (status !== null) statuses.push(status);
       }
       return ok(statuses);
+    },
+
+    async readPrDashboard(ctx): Promise<Outcome<PrDashboardData, HostError>> {
+      const base = await deps.baseBranchFor?.(ctx);
+      if (!base) return err(hostError({ code: 'not-found', resource: 'base branch' }, "could not resolve this declaration's base branch"));
+
+      const invalid = () => err(hostError({ code: 'server-error', status: 502, attempts: 1 }, 'GitHub returned an invalid pull request overview'));
+      let open: PullRequestOverview | null = null;
+      let merged: PullRequestOverview | null = null;
+      let cursor: string | null = null;
+      do {
+        const argv = [
+          'api', 'graphql', '-f', `query=${PR_DASHBOARD_QUERY}`,
+          '-F', 'owner={owner}', '-F', 'repo={repo}', '-f', `base=${base}`,
+          '-F', `initial=${cursor === null}`,
+        ];
+        if (cursor !== null) argv.push('-f', `cursor=${cursor}`);
+        const result = await gh(ctx, 'read', argv);
+        if (!result.ok) return err(result.error);
+        const response = asRecord(parseJson(result.value.stdout));
+        const repository = asRecord(asRecord(response?.data)?.repository);
+        if (!repository || response?.errors !== undefined) return invalid();
+        if (cursor === null) {
+          const openNodes = asRecord(repository.open)?.nodes;
+          if (!Array.isArray(openNodes)) return invalid();
+          if (openNodes.length > 0) {
+            open = pullRequestOverview(openNodes[0], 'createdAt');
+            if (!open) return invalid();
+          }
+        }
+        const connection = asRecord(repository.merged);
+        const pageInfo = asRecord(connection?.pageInfo);
+        const nodes = connection?.nodes;
+        if (!Array.isArray(nodes) || typeof pageInfo?.hasNextPage !== 'boolean') return invalid();
+
+        let lastUpdated = Infinity;
+        for (const node of nodes) {
+          const candidate = pullRequestOverview(node, 'mergedAt');
+          const updatedAt = stringField(asRecord(node) ?? {}, 'updatedAt');
+          if (!candidate || !updatedAt || !Number.isFinite(Date.parse(updatedAt))) return invalid();
+          lastUpdated = Date.parse(updatedAt);
+          if (!merged || Date.parse(candidate.at) > Date.parse(merged.at) ||
+            (candidate.at === merged.at && candidate.number > merged.number)) merged = candidate;
+        }
+        // A PR can be updated after merge. Keep looking until every unseen
+        // updatedAt (an upper bound on mergedAt) is older than our candidate.
+        if (!pageInfo.hasNextPage || (merged && lastUpdated < Date.parse(merged.at))) break;
+        const nextCursor = stringField(pageInfo, 'endCursor');
+        if (!nextCursor || nextCursor === cursor) return invalid();
+        cursor = nextCursor;
+      } while (!ctx.signal.aborted);
+      if (ctx.signal.aborted) return err(hostError({ code: 'unreachable' }, 'the pull request overview was cancelled'));
+      return ok({ base, merged, open });
+    },
+
+    async readPrDiff(ctx, number): Promise<Outcome<PrDiffData, HostError>> {
+      const result = await gh(ctx, 'read', ['pr', 'diff', String(number), '--color', 'never'], PATCH_PREVIEW_BYTES);
+      return result.ok ? ok({ patch: diffPreview(result.value) }) : err(result.error);
     },
 
     async readPullRequestComments(ctx, number): Promise<Outcome<readonly HostComment[], HostError>> {

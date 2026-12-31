@@ -7,6 +7,7 @@ import { pkce, registerClient, exchangeCodeForTokens } from '../src/surfaces/tes
 import {
   E2E_BASE_URL,
   E2E_FAILING_CREDENTIAL_DECLARATION,
+  E2E_DASHBOARD_REMOTE_URL,
   E2E_FAILING_CREDENTIAL_REF,
   E2E_PARKED_OBSERVABLE_DECLARATION,
   E2E_PARKED_UNOBSERVABLE_DECLARATION,
@@ -453,4 +454,62 @@ test('S18.12/S18.13/S18.10/S18.2/S31.4/S31.5/S32.1/S32.2/S32.3/S32.4/S33.2/S33.3
   // enrolment, login, landing, grants, audit, health, parked-operations.
   // Seven views exercised — this comment is what names the set; the
   // `getByTestId`/navigation calls throughout this test are what exercised it.
+
+  // S67. Use the real managed clone and registry reads. Stub only the
+  // GitHub-backed tool responses at the browser boundary to keep CI offline.
+  const dashboardDeclaration = await page.evaluate(async ({ id, cloneUrl }) => {
+    const csrfToken = document.cookie.match(/(?:^|; )szg_csrf=([^;]+)/)?.[1] ?? '';
+    const response = await fetch('/declarations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+      body: JSON.stringify({
+        id, cloneUrl, host: 'github', credentialRef: 'unused', capabilityGrant: ['repo.read', 'host.pr.read'],
+        writablePathPrefixes: [], pinned: false, fileWatcher: null,
+        identity: { gitUserName: 'e2e', gitUserEmail: 'e2e@example.com' },
+      }),
+    });
+    return { status: response.status, body: await response.text() };
+  }, { id: E2E_PARKED_OBSERVABLE_DECLARATION, cloneUrl: E2E_DASHBOARD_REMOTE_URL });
+  expect(dashboardDeclaration.status, dashboardDeclaration.body).toBe(201);
+  const totals = { changedFiles: 2, additions: 10, deletions: 1 };
+  await page.route('**/tools/pr_dashboard', (route) => route.fulfill({ json: {
+    ok: true, data: {
+      base: 'main',
+      merged: { ...totals, number: 12, title: 'Release notes', url: 'https://github.com/octocat/dashboard-fixture/pull/12', at: '2026-12-20T00:00:00Z' },
+      open: { ...totals, number: 13, title: 'Update docs', url: 'https://github.com/octocat/dashboard-fixture/pull/13', at: '2026-12-23T00:00:00Z' },
+    },
+  } }));
+  await page.route('**/tools/pr_diff', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ number: 13 });
+    return route.fulfill({ json: { ok: true, data: { patch: { text: '+New documentation\n', truncated: true } } } });
+  });
+  await page.reload();
+  await page.getByTestId(`declaration-row-${E2E_PARKED_OBSERVABLE_DECLARATION}`).click();
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  const history = page.getByRole('region', { name: 'Git history' });
+  await expect(history.getByText('origin/main')).toBeVisible();
+  await expect(history.getByRole('heading', { name: 'Latest commit' })).toBeVisible();
+  await expect(history.getByText('initial', { exact: true })).toBeVisible();
+  await expect(history.getByText('+1', { exact: true })).toBeVisible();
+  await expect(history.getByRole('list', { name: 'Daily commit counts' }).getByRole('listitem')).toHaveCount(14);
+  await history.getByRole('button', { name: 'View commit diff' }).click();
+  await expect(history.getByLabel('Unified diff')).toContainText('+fixture');
+
+  const prs = page.getByRole('region', { name: 'Pull requests' });
+  await expect(prs.getByRole('link', { name: '#12 Release notes' })).toBeVisible();
+  await expect(prs.getByRole('link', { name: '#13 Update docs' })).toBeVisible();
+  await prs.getByRole('button', { name: 'View PR #13 diff' }).click();
+  await expect(prs.getByLabel('Unified diff')).toContainText('+New documentation');
+  await expect(prs.getByText('Large diff. Showing the beginning of the patch.')).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('heading', { name: E2E_PARKED_OBSERVABLE_DECLARATION })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.unroute('**/tools/pr_dashboard');
+  await page.route('**/tools/pr_dashboard', (route) => route.fulfill({
+    status: 502, json: { ok: false, summary: 'GitHub unavailable' },
+  }));
+  await page.getByRole('button', { name: 'Reload dashboard' }).click();
+  await expect(prs.getByRole('alert')).toHaveText('GitHub unavailable');
+  await expect(history.getByText('initial', { exact: true })).toBeVisible();
 });

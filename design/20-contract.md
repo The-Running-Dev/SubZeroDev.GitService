@@ -1756,25 +1756,29 @@ and it refuses the call rather than executing unlogged. See `design/90-decisions
 the module table does not grant it. A combined local-plus-host view, if wanted, is a composite, not
 this tool.
 
-The five registry entries S6 ships, naming the tools by the brief's own convention (`git_commit`,
-`repo_declare`):
+Repository read tools, with names following the brief's convention:
 
-<!-- registry-table: repo_status git_log git_branches repo_health git_diff -->
+<!-- registry-table: repo_status git_log git_commit_changes git_branches repo_health git_diff -->
 | `name` | `target` | `capabilities` | `scopes` | `executionClass` | `annotations` | `limits` |
 |---|---|---|---|---|---|---|
 | `repo_status` | `{ kind: 'module', target: 'git.status' }` | `['repo.read']` | `['read']` | `read` | `{ schedulable: false, fileWatcher: false, untrustedOutput: false }` | `{ timeoutSeconds: 30, maxResultBytes: 65536 }` |
 | `git_log` | `{ kind: 'module', target: 'git.log' }` | `['repo.read']` | `['read']` | `read` | `{ schedulable: false, fileWatcher: false, untrustedOutput: true }` | `{ timeoutSeconds: 30, maxResultBytes: 1048576 }` |
+| `git_commit_changes` | `{ kind: 'module', target: 'git.commitChanges' }` | `['repo.read']` | `['read']` | `read` | `{ schedulable: false, fileWatcher: false, untrustedOutput: true }` | `{ timeoutSeconds: 60, maxResultBytes: 524288 }` |
 | `git_branches` | `{ kind: 'module', target: 'git.branches' }` | `['repo.read']` | `['read']` | `read` | `{ schedulable: false, fileWatcher: false, untrustedOutput: false }` | `{ timeoutSeconds: 30, maxResultBytes: 262144 }` |
 | `repo_health` | `{ kind: 'module', target: 'git.health' }` | `['repo.read']` | `['read']` | `read` | `{ schedulable: false, fileWatcher: false, untrustedOutput: false }` | `{ timeoutSeconds: 30, maxResultBytes: 65536 }` |
 | `git_diff` | `{ kind: 'module', target: 'git.diff' }` | `['repo.read']` | `['read']` | `read` | `{ schedulable: false, fileWatcher: false, untrustedOutput: true }` | `{ timeoutSeconds: 30, maxResultBytes: 4194304 }` |
 <!-- /registry-table -->
 
-Every entry has `capabilityScope: 'declaration'`. `git_log` and `git_diff` carry
+Every entry has `capabilityScope: 'declaration'`. `git_log`, `git_diff`, and `git_commit_changes` carry
 `untrustedOutput: true`: commit subjects and diff bodies are written by repository contributors,
 not the operator, which is exactly the "author-controlled text as data" case the annotation exists
 for elsewhere on `HostComment.body`. `repo_status`, `git_branches` and `repo_health` carry only
 branch names and counts, and stay `false`. None is `schedulable` — a periodic read has no
 declared consumer yet, and the annotation is easy to flip on a future tool that wants one.
+
+The repository dashboard reads the managed clone's configured base tracking ref. A commit diff is
+relative to the first parent for a merge and to the empty tree for a root commit. Binary files
+contribute to the changed-file total without line counts. A bounded patch preview reports truncation.
 `timeoutSeconds` is short because all five run against the local clone only, with no network call.
 
 **S7 resolves U1 for the three local mutating operations** — `git_stage`, `git_commit`,
@@ -2002,27 +2006,29 @@ number input schema the read tools use. What the declaration cannot say:
   its behalf. An unsettled journal entry for the tool is not re-dispatched either, because its
   recovery descriptor's `resume` is null.
 
-The seven registry entries S10 ships:
+Host adapter registry entries:
 
-<!-- registry-table: pr_open pr_status pr_list pr_comments pr_enable_auto_merge checks_status checks_await -->
+<!-- registry-table: pr_open pr_status pr_list pr_dashboard pr_diff pr_comments pr_enable_auto_merge checks_status checks_await -->
 | `name` | `target` | `capabilities` | `scopes` | `executionClass` | `annotations` | `limits` |
 |---|---|---|---|---|---|---|
 | `pr_open` | `{ kind: 'module', target: 'host.createPullRequest' }` | `['host.pr.write']` | `['write']` | `mutating` | `{ schedulable: false, fileWatcher: false, untrustedOutput: false }` | `{ timeoutSeconds: 120, maxResultBytes: 65536 }` |
 | `pr_status` | `{ kind: 'module', target: 'host.readPullRequest' }` | `['host.pr.read']` | `['read']` | `read` | `{ schedulable: false, fileWatcher: false, untrustedOutput: false }` | `{ timeoutSeconds: 60, maxResultBytes: 65536 }` |
 | `pr_list` | `{ kind: 'module', target: 'host.listPullRequests' }` | `['host.pr.read']` | `['read']` | `read` | `{ schedulable: false, fileWatcher: false, untrustedOutput: false }` | `{ timeoutSeconds: 60, maxResultBytes: 65536 }` |
+| `pr_dashboard` | `{ kind: 'module', target: 'host.readPrDashboard' }` | `['host.pr.read']` | `['read']` | `read` | `{ schedulable: false, fileWatcher: false, untrustedOutput: true }` | `{ timeoutSeconds: 60, maxResultBytes: 65536 }` |
+| `pr_diff` | `{ kind: 'module', target: 'host.readPrDiff' }` | `['host.pr.read']` | `['read']` | `read` | `{ schedulable: false, fileWatcher: false, untrustedOutput: true }` | `{ timeoutSeconds: 60, maxResultBytes: 524288 }` |
 | `pr_comments` | `{ kind: 'module', target: 'host.readPullRequestComments' }` | `['host.pr.read']` | `['read']` | `read` | `{ schedulable: false, fileWatcher: false, untrustedOutput: true }` | `{ timeoutSeconds: 60, maxResultBytes: 131072 }` |
 | `pr_enable_auto_merge` | `{ kind: 'module', target: 'host.enableAutoMerge' }` | `['host.pr.write']` | `['write']` | `mutating` | `{ schedulable: true, fileWatcher: false, untrustedOutput: false }` | `{ timeoutSeconds: 120, maxResultBytes: 65536 }` |
 | `checks_status` | `{ kind: 'module', target: 'host.readChecks' }` | `['host.checks.read']` | `['read']` | `read` | `{ schedulable: false, fileWatcher: false, untrustedOutput: false }` | `{ timeoutSeconds: 60, maxResultBytes: 65536 }` |
 | `checks_await` | `{ kind: 'module', target: 'host.awaitChecks' }` | `['host.checks.read']` | `['read']` | `monitoring-wait` | `{ schedulable: false, fileWatcher: false, untrustedOutput: false }` | `{ timeoutSeconds: 1800, maxResultBytes: 65536 }` |
 <!-- /registry-table -->
 
-Every entry carries `capabilityScope: 'declaration'`. `pr_comments` is annotated `untrustedOutput`
-for the reason `git_log` and `git_diff` already are: `HostComment.body` is author-controlled text,
-carried as data rather than interpreted. It is the only host tool that carries the annotation — the
-other six return host-controlled structure (numbers, states, shas, check names) rather than prose,
-and annotating those would dilute what the annotation means. Its `maxResultBytes` is doubled because
-comment threads are the one host response that grows without bound, and the size limit rather than
-truncation is what bounds it.
+Every entry carries `capabilityScope: 'declaration'`. `pr_comments`, `pr_dashboard`, and `pr_diff`
+annotate comment bodies, PR titles, and patches as `untrustedOutput`. Comment threads are bounded by
+the result limit. Pull request patches provide a preview that reports truncation.
+
+The dashboard uses host-reported totals for pull requests targeting the configured base branch. It
+selects the most recently merged PR by merge time and the newest still-open PR by creation time.
+Unavailable GitHub access leaves the managed-clone history usable.
 
 `pr_enable_auto_merge` is the initial registry's only schedulable production operation. It carries
 the prior art's unattended auto-merge capability through the generic one-operation scheduler while

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   branchName,
+  gitSha,
   isoUtcTimestamp,
   repoRelativePath,
   type BranchName,
@@ -30,6 +31,7 @@ import type { CredentialResolver } from '../credentials/credentials.ts';
 import { prepareDeclarationCredential } from '../credentials/declaration-credential.ts';
 import { success, validation, authorization, infrastructure, precondition, upstream, timeout as timeoutResult, conflict, type ToolResult, type ReadStamp } from '../result/envelope.ts';
 import { diagnosticsFor } from '../shared/diagnostics.ts';
+import { diffPreview, PATCH_PREVIEW_BYTES } from '../shared/diff-preview.ts';
 import type { ModuleErrorBase } from '../shared/result-kind.ts';
 import { REPOSITORY_CONFIG_DEFAULTS, type RepositoryConfig } from '../declarations/types.ts';
 import { gitOperationsError, gitOperationsErrorToToolResult as toToolResultError, type GitOperationsError } from './errors.ts';
@@ -40,6 +42,8 @@ import type {
   BranchesInput,
   GitCommitData,
   GitCommitInput,
+  GitCommitChangesData,
+  GitCommitChangesInput,
   GitDiffData,
   GitDiffInput,
   GitFetchData,
@@ -130,6 +134,7 @@ export interface GitOperationsDependencies {
 export interface GitOperations {
   readonly status: DomainOperation<RepoStatusInput, RepoStatusData>;
   readonly log: DomainOperation<GitLogInput, GitLogData>;
+  readonly commitChanges: DomainOperation<GitCommitChangesInput, GitCommitChangesData>;
   readonly branches: DomainOperation<BranchesInput, BranchesData>;
   readonly health: DomainOperation<RepoHealthInput, RepoHealthData>;
   readonly diff: DomainOperation<GitDiffInput, GitDiffData>;
@@ -781,6 +786,47 @@ export function createGitOperations(deps: GitOperationsDependencies): GitOperati
 
       const data: GitLogData = { ref, commits, readStamp: readStampFor(ctx, locks) };
       return success(`${commits.length} commit(s) on '${ref}'`, data, diagnosticsFor(ctx, startedAtMs, clock));
+    },
+
+    async commitChanges(ctx, input): Promise<ToolResult<GitCommitChangesData>> {
+      const startedAtMs = clock.monotonicMs();
+      const sha = gitSha(input.sha);
+      if (!sha.ok) {
+        return validation('a full commit SHA is required', [{ path: 'sha', rule: 'git-sha', message: sha.error.rule }]);
+      }
+      if (ctx.cloneRoot === null) return precondition('no clone is available', []);
+      const cwd = ctx.cloneRoot;
+      const show = [
+        'show', '--format=', '--first-parent', '--diff-merges=first-parent', '--find-renames',
+        '--no-ext-diff', '--no-textconv', '--no-color', '--no-notes', '--no-show-signature',
+      ];
+      const commit = `${sha.value}^{commit}`;
+      const stats = await git(cwd, [...show, '--numstat', '-z', commit, '--'], ctx.signal);
+      if (!stats.ok) return precondition('could not read changes for this commit', []);
+      let changedFiles = 0;
+      let additions = 0;
+      let deletions = 0;
+      const fields = stats.value.stdout.split('\0');
+      for (let index = 0; index < fields.length - 1; index += 1) {
+        const match = /^(\d+|-)\t(\d+|-)\t/.exec(fields[index]!);
+        if (!match) return infrastructure('Git returned an invalid change summary');
+        changedFiles += 1;
+        additions += match[1] === '-' ? 0 : Number(match[1]);
+        deletions += match[2] === '-' ? 0 : Number(match[2]);
+        // With -z a rename has an empty pathname field, then two NUL-delimited paths.
+        if (fields[index]!.length === match[0].length) index += 2;
+      }
+      let patch = null;
+      if (input.includePatch) {
+        const result = await exec.runGit({
+          argv: [...show, '--patch', commit, '--'],
+          cwd, signal: ctx.signal, timeoutSeconds: GIT_COMMAND_TIMEOUT_SECONDS,
+          credential: null, stdoutPrefixBytes: PATCH_PREVIEW_BYTES,
+        });
+        if (!result.ok) return infrastructure('could not read the commit patch');
+        patch = diffPreview(result.value);
+      }
+      return success('commit changes', { changedFiles, additions, deletions, patch }, diagnosticsFor(ctx, startedAtMs, clock));
     },
 
     async branches(ctx, _input: BranchesInput): Promise<ToolResult<BranchesData>> {

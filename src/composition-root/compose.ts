@@ -552,6 +552,7 @@ export async function composeAndStart(options: ComposeOptions = {}): Promise<voi
   const moduleAdapter = createModuleAdapter();
   moduleAdapter.register('git.status' as ModuleTargetName, toModuleHandler(gitOperations.status));
   moduleAdapter.register('git.log' as ModuleTargetName, toModuleHandler(gitOperations.log));
+  moduleAdapter.register('git.commitChanges' as ModuleTargetName, toModuleHandler(gitOperations.commitChanges));
   moduleAdapter.register('git.branches' as ModuleTargetName, toModuleHandler(gitOperations.branches));
   moduleAdapter.register('git.health' as ModuleTargetName, toModuleHandler(gitOperations.health));
   moduleAdapter.register('git.diff' as ModuleTargetName, toModuleHandler(gitOperations.diff));
@@ -630,6 +631,8 @@ export async function composeAndStart(options: ComposeOptions = {}): Promise<voi
   moduleAdapter.register('host.createPullRequest' as ModuleTargetName, toModuleHandler(hostOperations.createPullRequest));
   moduleAdapter.register('host.readPullRequest' as ModuleTargetName, toModuleHandler(hostOperations.readPullRequest));
   moduleAdapter.register('host.listPullRequests' as ModuleTargetName, toModuleHandler(hostOperations.listPullRequests));
+  moduleAdapter.register('host.readPrDashboard' as ModuleTargetName, toModuleHandler(hostOperations.readPrDashboard));
+  moduleAdapter.register('host.readPrDiff' as ModuleTargetName, toModuleHandler(hostOperations.readPrDiff));
   moduleAdapter.register('host.readPullRequestComments' as ModuleTargetName, toModuleHandler(hostOperations.readPullRequestComments));
   moduleAdapter.register('host.enableAutoMerge' as ModuleTargetName, toModuleHandler(hostOperations.enableAutoMerge));
   moduleAdapter.register('host.readChecks' as ModuleTargetName, toModuleHandler(hostOperations.readChecks));
