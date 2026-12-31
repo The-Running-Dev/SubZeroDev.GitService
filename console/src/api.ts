@@ -98,6 +98,52 @@ export interface DeclarationListRow {
   readonly dirty: boolean;
 }
 
+export interface DashboardToolResult<T> {
+  readonly ok: boolean;
+  readonly summary?: string;
+  readonly data?: T;
+}
+
+export interface DashboardCommit {
+  readonly sha: string;
+  readonly authorName: string;
+  readonly authorDate: string;
+  readonly subject: string;
+}
+
+export interface DashboardHistory {
+  readonly ref: string;
+  readonly commits: readonly DashboardCommit[];
+}
+
+export interface ChangeTotals {
+  readonly changedFiles: number;
+  readonly additions: number;
+  readonly deletions: number;
+}
+
+export interface DiffPreview {
+  readonly text: string;
+  readonly truncated: boolean;
+}
+
+export interface CommitChanges extends ChangeTotals {
+  readonly patch: DiffPreview | null;
+}
+
+export interface DashboardPullRequest extends ChangeTotals {
+  readonly number: number;
+  readonly title: string;
+  readonly url: string;
+  readonly at: string;
+}
+
+export interface DashboardPullRequests {
+  readonly base: string;
+  readonly merged: DashboardPullRequest | null;
+  readonly open: DashboardPullRequest | null;
+}
+
 export interface OAuthClientRecord {
   readonly clientId: string;
   readonly redirectUris: readonly string[];

@@ -640,6 +640,19 @@ Acceptance:
 Out of scope: a `§` with no document named; citations of documents outside `design/`; citations
 inside `design/` itself; whether a citation that resolves cites the right rule.
 
+## S67 — Repository history dashboard
+
+Delivers: an operator can see activity on the configured base branch and inspect its recent changes.
+Touches: the existing console, Git and GitHub read operations, and their tool declarations.
+Depends on: the managed clone and the existing GitHub credential path.
+Acceptance:
+  - S67.1 Opening a readable repository's dashboard shows its base tracking ref, the tip commit,
+    a daily activity chart, and selectable recent commits with change totals and patch previews.
+  - S67.2 GitHub repositories with PR read access show the latest merged PR and latest open PR
+    targeting the configured base, with provider totals and on-demand diff previews.
+  - S67.3 Missing PR access, an empty PR result, and a host read error leave Git history usable.
+Out of scope: workstation monitoring and live data delivery.
+
 ---
 
 ## Landed

@@ -13,6 +13,7 @@ import type { ActorRef } from '../src/shared/actor.ts';
 import type { AuditAppendInput } from '../src/audit/types.ts';
 import {
   E2E_CREDENTIAL_MOUNT_ROOT,
+  E2E_DASHBOARD_REMOTE_URL,
   E2E_FAILING_CREDENTIAL_DECLARATION,
   E2E_FAILING_CREDENTIAL_REF,
   E2E_PARKED_OBSERVABLE_DECLARATION,
@@ -140,6 +141,8 @@ async function seedParkedOperationsFixtures(): Promise<void> {
   const bareRemote = createBareGitRemote();
   const cloned = spawnSync('git', ['clone', bareRemote as unknown as string, clonePath], { encoding: 'utf8' });
   if (cloned.status !== 0) throw new Error(`e2e seed: git clone failed: ${cloned.stderr}`);
+  const configured = spawnSync('git', ['remote', 'set-url', 'origin', E2E_DASHBOARD_REMOTE_URL], { cwd: clonePath, encoding: 'utf8' });
+  if (configured.status !== 0) throw new Error(`e2e seed: git remote set-url failed: ${configured.stderr}`);
 
   const db = new DatabaseSync(path.join(volumeRoot, 'store.sqlite'));
   try {
@@ -147,7 +150,7 @@ async function seedParkedOperationsFixtures(): Promise<void> {
     db.prepare(
       `INSERT INTO clone (declaration_id, generation, state, path, size_bytes, last_operation_at, observed_remote, attention_reason)
        VALUES (?, 1, 'ready', ?, 0, ?, ?, NULL)`,
-    ).run(E2E_PARKED_OBSERVABLE_DECLARATION, clonePath, now, bareRemote as unknown as string);
+    ).run(E2E_PARKED_OBSERVABLE_DECLARATION, clonePath, now, E2E_DASHBOARD_REMOTE_URL);
   } finally {
     db.close();
   }
@@ -194,5 +197,6 @@ process.env.PORT = String(E2E_PORT);
 // against this allowlist but performs no clone (S5: "clones itself on first
 // use"), so this needs no outbound network access to succeed.
 process.env.REMOTE_HOST_ALLOWLIST = 'github.com';
+process.env.DEPLOYMENT_CEILING = 'repo.read,host.pr.read';
 
 await import('../src/server.ts');

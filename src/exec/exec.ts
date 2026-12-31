@@ -19,6 +19,7 @@ export interface ExecRequest {
   readonly timeoutSeconds: number;
   readonly credential: CredentialBinding | null;
   readonly signal: AbortSignal;
+  readonly stdoutPrefixBytes?: number;
 }
 
 export interface ExecResult {
@@ -27,6 +28,7 @@ export interface ExecResult {
   readonly stderr: string;
   readonly durationMs: number;
   readonly timedOut: boolean;
+  readonly stdoutTruncated?: boolean;
 }
 
 export type MutableEnv = Map<EnvVarName, string>;
@@ -249,6 +251,8 @@ export function createExec(options: ExecOptions): Exec {
 
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
+      let remainingStdoutBytes = request.stdoutPrefixBytes ?? Infinity;
+      let stdoutTruncated = false;
       let settled = false;
       let timedOut = false;
 
@@ -273,7 +277,12 @@ export function createExec(options: ExecOptions): Exec {
       };
       request.signal.addEventListener('abort', onAbort, { once: true });
 
-      child.stdout?.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
+      child.stdout?.on('data', (chunk: Buffer) => {
+        const retainedBytes = Math.min(remainingStdoutBytes, chunk.length);
+        if (retainedBytes > 0) stdoutChunks.push(chunk.subarray(0, retainedBytes));
+        remainingStdoutBytes -= retainedBytes;
+        stdoutTruncated ||= retainedBytes < chunk.length;
+      });
       child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
 
       child.on('error', () => {
@@ -282,7 +291,10 @@ export function createExec(options: ExecOptions): Exec {
 
       child.on('close', (code, signal) => {
         const durationMs = Math.max(0, Math.round(performance.now() - started));
-        const stdout = scrubText(Buffer.concat(stdoutChunks).toString('utf8'));
+        const retained = Buffer.concat(stdoutChunks);
+        // Drop the incomplete line before redaction so a cut credential never
+        // escapes as a partial string that the scrubber cannot recognize.
+        const stdout = scrubText((stdoutTruncated ? retained.subarray(0, retained.lastIndexOf(10) + 1) : retained).toString('utf8'));
         const stderr = scrubText(Buffer.concat(stderrChunks).toString('utf8'));
 
         if (timedOut) {
@@ -306,7 +318,7 @@ export function createExec(options: ExecOptions): Exec {
           return;
         }
 
-        finish(ok({ exitCode: code, stdout, stderr, durationMs, timedOut: false }));
+        finish(ok({ exitCode: code, stdout, stderr, durationMs, timedOut: false, ...(stdoutTruncated ? { stdoutTruncated } : {}) }));
       });
     });
   }

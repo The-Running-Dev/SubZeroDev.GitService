@@ -12,6 +12,8 @@ import type { CallContext } from '../shared/call-context.ts';
 import type { ClonePath, DeclarationId, OperationId, PathPrefix } from '../shared/brands.ts';
 import type { AuditAppendInput, AuditAppendOutcome } from '../audit/types.ts';
 import { createGitOperations } from './git-operations.ts';
+import { PRODUCTION_TOOL_DECLARATIONS } from '../composition-root/production-declarations.ts';
+import { validateAgainstSchema } from '../contract/json-schema.ts';
 
 /**
  * Neutralised exactly like `Exec` (`exec/exec.ts`'s `neutralGitEnv`) so a
@@ -131,6 +133,57 @@ test('git_log with no ref reads origin/<baseBranch>, not HEAD, when parked on a 
       cleanup();
     }
   });
+});
+
+test('commit changes count root and merge diffs, renames, and binary files, with a bounded patch', async () => {
+  await withVolumeAsync(async (volume) => {
+    const { clonePath, cleanup } = realClone();
+    try {
+      const operations = createGitOperations({ clock: systemClock, exec: createExec({ volumeRoot: volume }), locks: createLocks() });
+      const ctx = contextFor(clonePath);
+      async function tipChanges(ref: string) {
+        const history = await operations.log(ctx, { ref: ref as never });
+        assert.ok(history.ok && history.data?.commits[0]);
+        const result = await operations.commitChanges(ctx, { sha: history.data.commits[0].sha, includePatch: true });
+        assert.ok(result.ok && result.data?.patch, result.summary);
+        return { ...result.data, patch: result.data.patch };
+      }
+
+      const initial = await tipChanges('HEAD');
+      assert.deepEqual([initial.changedFiles, initial.additions, initial.deletions], [1, 1, 0]);
+      assert.equal(initial.patch.truncated, false);
+      assert.match(initial.patch.text, /^\+fixture$/m);
+
+      git(['checkout', '-b', 'topic'], clonePath);
+      git(['mv', 'README.md', 'renamed.md'], clonePath);
+      writeFileSync(path.join(clonePath, 'payload.bin'), Buffer.from([0, 7, 0, 1]));
+      writeFileSync(path.join(clonePath, 'large.txt'), 'a complete line\n'.repeat(5_000));
+      git(['add', '.'], clonePath);
+      git(['commit', '-m', 'topic changes'], clonePath);
+      git(['checkout', 'main'], clonePath);
+      writeFileSync(path.join(clonePath, 'base.txt'), 'already on base\n');
+      git(['add', 'base.txt'], clonePath);
+      git(['commit', '-m', 'base change'], clonePath);
+      git(['merge', 'topic', '--no-ff', '-m', 'merge topic'], clonePath);
+
+      const merged = await tipChanges('HEAD');
+      assert.deepEqual([merged.changedFiles, merged.additions, merged.deletions], [3, 5_000, 0]);
+      assert.equal(merged.patch.truncated, true);
+      assert.match(merged.patch.text, /diff --git a\/large.txt b\/large.txt/);
+      assert.doesNotMatch(merged.patch.text, /diff --git a\/base.txt/);
+      assert.ok(merged.patch.text.endsWith('\n'));
+      assert.equal((await operations.commitChanges(ctx, { sha: '--help' })).kind, 'validation');
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+test('commit changes schema accepts a commit and rejects missing or mistyped input', () => {
+  const tool = PRODUCTION_TOOL_DECLARATIONS.find(({ name }) => name === 'git_commit_changes')!;
+  assert.equal(validateAgainstSchema(tool.inputSchema, { sha: 'a'.repeat(40) }).length, 0);
+  assert.equal(validateAgainstSchema(tool.inputSchema, {}).length, 1);
+  assert.equal(validateAgainstSchema(tool.inputSchema, { sha: 42, includePatch: 'true' }).length, 2);
 });
 
 test('git_branches lists local branches with current flagged', async () => {

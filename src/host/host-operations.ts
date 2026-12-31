@@ -20,6 +20,8 @@ import type {
   CreatePullRequestInput,
   PrCommentsData,
   PrCommentsInput,
+  PrDashboardData,
+  PrDiffData,
   PrEnableAutoMergeData,
   PrEnableAutoMergeInput,
   PrListData,
@@ -35,6 +37,8 @@ export interface HostOperations {
   readonly createPullRequest: DomainOperation<CreatePullRequestInput, PrOpenData>;
   readonly readPullRequest: DomainOperation<PrStatusInput, PrStatusData>;
   readonly listPullRequests: DomainOperation<PrListInput, PrListData>;
+  readonly readPrDashboard: DomainOperation<Record<string, never>, PrDashboardData>;
+  readonly readPrDiff: DomainOperation<PrStatusInput, PrDiffData>;
   readonly readPullRequestComments: DomainOperation<PrCommentsInput, PrCommentsData>;
   readonly enableAutoMerge: DomainOperation<PrEnableAutoMergeInput, PrEnableAutoMergeData>;
   readonly readChecks: DomainOperation<ChecksStatusInput, ChecksStatusData>;
@@ -370,6 +374,27 @@ export function createHostOperations(deps: HostOperationsDependencies): HostOper
         const listed = await adapter.listPullRequests(ctx, input.state);
         if (!listed.ok) return failWith(ctx, listed.error);
         return success(`${listed.value.length} pull request(s)`, { pullRequests: listed.value }, diagnosticsFor(ctx, startedAtMs, clock));
+      });
+    },
+
+    async readPrDashboard(ctx): Promise<ToolResult<PrDashboardData>> {
+      const startedAtMs = clock.monotonicMs();
+      return withCredential(ctx, async () => {
+        const overview = await adapter.readPrDashboard(ctx);
+        if (!overview.ok) return failWith(ctx, overview.error);
+        return success('pull request overview', overview.value, diagnosticsFor(ctx, startedAtMs, clock));
+      });
+    },
+
+    async readPrDiff(ctx, input): Promise<ToolResult<PrDiffData>> {
+      const startedAtMs = clock.monotonicMs();
+      if (!Number.isSafeInteger(input.number) || input.number < 1) {
+        return validation('a positive pull request number is required', [{ path: 'number', rule: 'positive-integer', message: 'expected a positive integer' }]);
+      }
+      return withCredential(ctx, async () => {
+        const diff = await adapter.readPrDiff(ctx, input.number);
+        if (!diff.ok) return failWith(ctx, diff.error);
+        return success(`pull request #${input.number} changes`, diff.value, diagnosticsFor(ctx, startedAtMs, clock));
       });
     },
 

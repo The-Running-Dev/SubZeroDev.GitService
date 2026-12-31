@@ -11,6 +11,7 @@ interface Props {
   readonly onNavigateAudit: () => void;
   readonly onNavigateHealth: () => void;
   readonly onNavigateParkedOperations: () => void;
+  readonly onNavigateDashboard: (row: DeclarationListRow) => void;
   readonly onNavigateView: (viewId: string, declarationId: string) => void;
 }
 
@@ -28,7 +29,7 @@ interface Props {
  * selected row's effective grant, never a second, view-owned notion of which
  * declaration it belongs to (S19.5).
  */
-export function Landing({ views, onSignedOut, onNavigateGrants, onNavigateAudit, onNavigateHealth, onNavigateParkedOperations, onNavigateView }: Props) {
+export function Landing({ views, onSignedOut, onNavigateGrants, onNavigateAudit, onNavigateHealth, onNavigateParkedOperations, onNavigateDashboard, onNavigateView }: Props) {
   const [rows, setRows] = useState<readonly DeclarationListRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(() => localStorage.getItem(SELECTED_DECLARATION_KEY));
@@ -106,6 +107,9 @@ export function Landing({ views, onSignedOut, onNavigateGrants, onNavigateAudit,
         </tbody>
       </table>
       {selected && <p data-testid="selected-declaration">Selected: {selected}</p>}
+      {selectedRow?.declaration.effectiveGrant.includes('repo.read') && (
+        <button type="button" onClick={() => onNavigateDashboard(selectedRow)}>Dashboard</button>
+      )}
       {selectedRow &&
         eligible.map((view) => (
           <button key={view.id} type="button" data-testid={`nav-view-${view.id}`} onClick={() => onNavigateView(view.id, selectedRow.declaration.id)}>

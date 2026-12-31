@@ -2621,6 +2621,23 @@ its headings.
 
 Reversibility: cheap
 
+### 2026-12-31 — The history dashboard reads Git and GitHub independently (S67)
+
+Context: The existing console needs commit activity, committed diff previews, and the latest merged
+and open PRs. The same repository view may later show observations from other checkouts.
+
+Chosen: Compose the managed clone's history and GitHub's PR summaries in the console. Add the
+capability-gated reads in the registry tables in `20-contract.md`. Use first-parent commit diffs and
+host-generated PR diffs, and expose bounded previews on demand. A host failure stays within its own
+section of the page.
+
+Rejected: Deriving PRs from commit messages loses open PRs, metadata, and squash/rebase history.
+Combining both sources in a new server route makes unrelated reads share one access check and failure
+path. Loading every patch with the overview adds traffic to a view that can answer most questions
+with totals.
+
+Reversibility: cheap
+
 ## Open
 <Things noticed mid-slice that were deliberately not acted on. Move them out or delete them; do not let this section rot.>
 

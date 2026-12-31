@@ -97,6 +97,56 @@ const GIT_BRANCHES_OUTPUT_SCHEMA = {
   required: ['baseBranch', 'branches', 'readStamp'],
 } as unknown as JsonSchema;
 
+const CHANGE_TOTALS_PROPERTIES = {
+  changedFiles: { type: 'number' },
+  additions: { type: 'number' },
+  deletions: { type: 'number' },
+} as const;
+const CHANGE_TOTALS_REQUIRED = Object.keys(CHANGE_TOTALS_PROPERTIES);
+
+const PATCH_PREVIEW_SCHEMA = {
+  type: 'object',
+  properties: { text: { type: 'string' }, truncated: { type: 'boolean' } },
+  required: ['text', 'truncated'],
+} as const;
+
+const COMMIT_CHANGES_INPUT_SCHEMA = {
+  type: 'object',
+  properties: { sha: { type: 'string' }, includePatch: { type: 'boolean' } },
+  required: ['sha'],
+  additionalProperties: false,
+} as unknown as JsonSchema;
+
+const COMMIT_CHANGES_OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: { ...CHANGE_TOTALS_PROPERTIES, patch: { ...PATCH_PREVIEW_SCHEMA, type: ['object', 'null'] } },
+  required: [...CHANGE_TOTALS_REQUIRED, 'patch'],
+} as unknown as JsonSchema;
+
+const PR_OVERVIEW_SCHEMA = {
+  type: ['object', 'null'],
+  properties: {
+    ...CHANGE_TOTALS_PROPERTIES,
+    number: { type: 'number' },
+    title: { type: 'string' },
+    url: { type: 'string' },
+    at: { type: 'string' },
+  },
+  required: [...CHANGE_TOTALS_REQUIRED, 'number', 'title', 'url', 'at'],
+} as const;
+
+const PR_DASHBOARD_OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: { base: { type: 'string' }, merged: PR_OVERVIEW_SCHEMA, open: PR_OVERVIEW_SCHEMA },
+  required: ['base', 'merged', 'open'],
+} as unknown as JsonSchema;
+
+const PR_DIFF_OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: { patch: PATCH_PREVIEW_SCHEMA },
+  required: ['patch'],
+} as unknown as JsonSchema;
+
 const REPO_HEALTH_OUTPUT_SCHEMA = {
   type: 'object',
   properties: {
@@ -559,6 +609,19 @@ export const PRODUCTION_TOOL_DECLARATIONS: readonly ToolDeclaration[] = [
     target: moduleTarget('git.log'),
   },
   {
+    name: toolName('git_commit_changes'),
+    description: 'Reads changed-file and line totals and optionally a bounded patch for a commit, relative to its first parent or to the empty tree for a root commit.',
+    inputSchema: COMMIT_CHANGES_INPUT_SCHEMA,
+    outputSchema: COMMIT_CHANGES_OUTPUT_SCHEMA,
+    scopes: ['read'],
+    capabilities: ['repo.read'],
+    capabilityScope: 'declaration',
+    executionClass: 'read',
+    annotations: { schedulable: false, fileWatcher: false, untrustedOutput: true },
+    limits: { timeoutSeconds: 60, maxResultBytes: 524_288 },
+    target: moduleTarget('git.commitChanges'),
+  },
+  {
     name: toolName('git_branches'),
     description: 'Lists local branches with ahead/behind counts against the base branch, each one’s last commit time, and which one is currently checked out.',
     inputSchema: EMPTY_INPUT_SCHEMA,
@@ -726,6 +789,32 @@ export const PRODUCTION_TOOL_DECLARATIONS: readonly ToolDeclaration[] = [
     annotations: { schedulable: false, fileWatcher: false, untrustedOutput: false },
     limits: { timeoutSeconds: 60, maxResultBytes: 65_536 },
     target: moduleTarget('host.listPullRequests'),
+  },
+  {
+    name: toolName('pr_dashboard'),
+    description: 'Reads the most recently merged and the most recently opened pull requests targeting the configured base branch, with GitHub’s change totals.',
+    inputSchema: EMPTY_INPUT_SCHEMA,
+    outputSchema: PR_DASHBOARD_OUTPUT_SCHEMA,
+    scopes: ['read'],
+    capabilities: ['host.pr.read'],
+    capabilityScope: 'declaration',
+    executionClass: 'read',
+    annotations: { schedulable: false, fileWatcher: false, untrustedOutput: true },
+    limits: { timeoutSeconds: 60, maxResultBytes: 65_536 },
+    target: moduleTarget('host.readPrDashboard'),
+  },
+  {
+    name: toolName('pr_diff'),
+    description: 'Reads a bounded unified diff for a pull request in this repository.',
+    inputSchema: PR_NUMBER_INPUT_SCHEMA,
+    outputSchema: PR_DIFF_OUTPUT_SCHEMA,
+    scopes: ['read'],
+    capabilities: ['host.pr.read'],
+    capabilityScope: 'declaration',
+    executionClass: 'read',
+    annotations: { schedulable: false, fileWatcher: false, untrustedOutput: true },
+    limits: { timeoutSeconds: 60, maxResultBytes: 524_288 },
+    target: moduleTarget('host.readPrDiff'),
   },
   {
     name: toolName('pr_comments'),

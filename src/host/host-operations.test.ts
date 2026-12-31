@@ -665,6 +665,65 @@ test('review: pr_open refuses when the base cannot be resolved, rather than open
   assert.equal(gh.calls.length, 0, 'nothing may reach the host without a base');
 });
 
+test('PR dashboard finds the newest merge across pages of later-updated PRs', async () => {
+  function summary(number: number, dates: Record<string, string>) {
+    return { number, title: `PR ${number}`, url: `https://github.com/acme/repo/pull/${number}`, changedFiles: 3, additions: 6, deletions: 1, ...dates };
+  }
+  const gh = stubGh([
+    {
+      when: (argv) => argv[1] === 'graphql' && argv.includes('initial=true'),
+      reply: () => stdout(JSON.stringify({ data: { repository: {
+        open: { nodes: [summary(50, { createdAt: '2026-12-27T00:00:00Z' })] },
+        merged: { nodes: [summary(10, { updatedAt: '2026-12-27T00:00:00Z', mergedAt: '2026-12-01T00:00:00Z' })], pageInfo: { hasNextPage: true, endCursor: 'page-2' } },
+      } } })),
+    },
+    {
+      when: (argv) => argv[1] === 'graphql' && argv.includes('cursor=page-2') && argv.includes('initial=false'),
+      reply: () => stdout(JSON.stringify({ data: { repository: {
+        merged: {
+          nodes: [
+            summary(40, { updatedAt: '2026-12-26T00:00:00Z', mergedAt: '2026-12-25T00:00:00Z' }),
+            summary(13, { updatedAt: '2026-12-20T00:00:00Z', mergedAt: '2026-12-02T00:00:00Z' }),
+          ],
+          pageInfo: { hasNextPage: true, endCursor: 'unneeded' },
+        },
+      } } })),
+    },
+    { when: (argv) => argv.join(' ') === 'pr diff 50 --color never', reply: () => stdout('+a changed line\n') },
+  ]);
+  const host = operations(gh);
+  const result = await host.readPrDashboard(context(), {});
+  assert.ok(result.ok && result.data, result.summary);
+  assert.equal(result.data.base, 'main');
+  assert.equal(result.data.merged?.number, 40);
+  assert.equal(result.data.open?.number, 50);
+  assert.equal(result.data.open?.additions, 6);
+  assert.ok(gh.calls.every((argv) => argv.includes('base=main')));
+  const diff = await host.readPrDiff(context(), { number: 50 });
+  assert.deepEqual(diff.data?.patch, { text: '+a changed line\n', truncated: false });
+  assert.equal((await host.readPrDiff(context(), { number: -1 })).kind, 'validation');
+  assert.equal(gh.calls.length, 3);
+});
+
+test('PR dashboard distinguishes empty PR results from an invalid host response', async () => {
+  const empty = stubGh([{
+    when: (argv) => argv[1] === 'graphql',
+    reply: () => stdout(JSON.stringify({ data: { repository: {
+      open: { nodes: [] },
+      merged: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+    } } })),
+  }]);
+  assert.deepEqual((await operations(empty).readPrDashboard(context(), {})).data, { base: 'main', open: null, merged: null });
+  const malformed = stubGh([{ when: (argv) => argv[1] === 'graphql', reply: () => stdout('{"data":{"repository":null}}') }]);
+  assert.equal((await operations(malformed).readPrDashboard(context(), {})).kind, 'upstream');
+  const diffTool = PRODUCTION_TOOL_DECLARATIONS.find(({ name }) => name === 'pr_diff')!;
+  const dashboardTool = PRODUCTION_TOOL_DECLARATIONS.find(({ name }) => name === 'pr_dashboard')!;
+  assert.equal(validateAgainstSchema(diffTool.inputSchema, { number: 50 }).length, 0);
+  assert.equal(validateAgainstSchema(diffTool.inputSchema, { number: '50' }).length, 1);
+  assert.equal(validateAgainstSchema(dashboardTool.inputSchema, {}).length, 0);
+  assert.equal(validateAgainstSchema(dashboardTool.inputSchema, { base: 'other' }).length, 1);
+});
+
 test('review: pr_list with a null state asks for every state, not just open', async () => {
   const gh = stubGh([{ when: () => true, reply: () => stdout('[]') }]);
   const ops = operations(gh);
