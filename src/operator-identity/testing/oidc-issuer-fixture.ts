@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 
@@ -18,8 +18,6 @@ export interface OidcIssuerFixture {
   readonly issuerUrl: string;
   readonly clientId: string;
   readonly clientSecret: string;
-  /** Builds an `/authorize` URL that completes immediately as `subject`, standing in for a browser clicking through the fixture's consent page. */
-  authorizeUrl(params: { readonly redirectUri: string; readonly state: string; readonly subject: string }): string;
   stop(): Promise<void>;
 }
 
@@ -34,7 +32,7 @@ export async function startOidcIssuerFixture(): Promise<OidcIssuerFixture> {
   const clientId = 'e2e-console-client';
   const clientSecret = 'e2e-console-secret';
 
-  const issuedCodes = new Map<string, { readonly subject: string; usedAt: number | null }>();
+  const issuedCodes = new Map<string, { readonly subject: string; readonly challenge: string; usedAt: number | null }>();
   let issuerUrl = '';
 
   const server: Server = createServer((req, res) => {
@@ -49,6 +47,7 @@ export async function startOidcIssuerFixture(): Promise<OidcIssuerFixture> {
             authorization_endpoint: `${issuerUrl}/authorize`,
             token_endpoint: `${issuerUrl}/token`,
             jwks_uri: `${issuerUrl}/jwks`,
+            code_challenge_methods_supported: ['S256'],
           }),
         );
         return;
@@ -63,6 +62,12 @@ export async function startOidcIssuerFixture(): Promise<OidcIssuerFixture> {
       if (req.method === 'GET' && url.pathname === '/authorize') {
         const redirectUri = url.searchParams.get('redirect_uri') ?? '';
         const state = url.searchParams.get('state') ?? '';
+        const challenge = url.searchParams.get('code_challenge') ?? '';
+        if (!/^[\w-]{43}$/.test(challenge) || url.searchParams.get('code_challenge_method') !== 'S256') {
+          res.writeHead(400);
+          res.end('A valid S256 PKCE challenge is required.');
+          return;
+        }
         const subject = url.searchParams.get('sub');
         if (!subject) {
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -72,6 +77,8 @@ export async function startOidcIssuerFixture(): Promise<OidcIssuerFixture> {
 <form method="GET" action="/authorize">
   <input type="hidden" name="redirect_uri" value="${escapeHtml(redirectUri)}" />
   <input type="hidden" name="state" value="${escapeHtml(state)}" />
+  <input type="hidden" name="code_challenge" value="${escapeHtml(challenge)}" />
+  <input type="hidden" name="code_challenge_method" value="S256" />
   <label>Subject <input type="text" name="sub" data-testid="oidc-fixture-subject" /></label>
   <button type="submit" data-testid="oidc-fixture-approve">Approve</button>
 </form>
@@ -79,7 +86,7 @@ export async function startOidcIssuerFixture(): Promise<OidcIssuerFixture> {
           return;
         }
         const code = randomUUID();
-        issuedCodes.set(code, { subject, usedAt: null });
+        issuedCodes.set(code, { subject, challenge, usedAt: null });
         const location = new URL(redirectUri);
         location.searchParams.set('code', code);
         location.searchParams.set('state', state);
@@ -94,7 +101,9 @@ export async function startOidcIssuerFixture(): Promise<OidcIssuerFixture> {
         const params = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
         const code = params.get('code') ?? '';
         const entry = issuedCodes.get(code);
-        if (!entry || entry.usedAt !== null) {
+        const verifier = params.get('code_verifier') ?? '';
+        const challenge = createHash('sha256').update(verifier).digest('base64url');
+        if (!entry || entry.usedAt !== null || challenge !== entry.challenge) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'invalid_grant' }));
           return;
@@ -128,13 +137,6 @@ export async function startOidcIssuerFixture(): Promise<OidcIssuerFixture> {
     issuerUrl,
     clientId,
     clientSecret,
-    authorizeUrl({ redirectUri, state, subject }) {
-      const url = new URL(`${issuerUrl}/authorize`);
-      url.searchParams.set('redirect_uri', redirectUri);
-      url.searchParams.set('state', state);
-      url.searchParams.set('sub', subject);
-      return url.toString();
-    },
     async stop() {
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
     },

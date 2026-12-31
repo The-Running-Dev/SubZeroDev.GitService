@@ -2683,3 +2683,13 @@ regressed; reopened 2026-09-17 rather than filed as a new issue.
 
 Emptied again 2026-09-25 by `/contract` — the 2026-09-20 W08/D18 item (watcher state-directory
 tamper refusal and its skip/throw asymmetry) is now decided and recorded above as D18 and D19.
+
+### 2026-12-31 — Bind external operator sign-in to the authorization request with PKCE
+
+Context: The production operator realm requires S256 PKCE. The console sent state and protected the token exchange with a client secret, but the issuer expects a verifier specific to the authorization request.
+
+Chosen: Send S256 PKCE with operator authorization requests and keep each verifier in the pending, single-use state until the callback exchanges its code.
+
+Rejected: Disabling the issuer's PKCE requirement would remove the code binding. Persisting verifiers would keep abandoned sign-ins across restarts without making them necessary to recover.
+
+Reversibility: cheap

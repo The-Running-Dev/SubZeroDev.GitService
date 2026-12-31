@@ -63,6 +63,7 @@ export interface ExchangeCodeParams {
   readonly redirectUri: string;
   readonly clientId: string;
   readonly clientSecret: string | null;
+  readonly codeVerifier: string;
 }
 
 /** Returns the raw `id_token`, or `null` on any transport, status or shape failure. */
@@ -72,6 +73,7 @@ export async function exchangeCodeForIdToken(tokenEndpoint: string, params: Exch
     code: params.code,
     redirect_uri: params.redirectUri,
     client_id: params.clientId,
+    code_verifier: params.codeVerifier,
   });
   if (params.clientSecret) body.set('client_secret', params.clientSecret);
 
