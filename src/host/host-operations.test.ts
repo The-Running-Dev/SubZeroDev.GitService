@@ -721,6 +721,8 @@ test('PR dashboard distinguishes empty PR results from an invalid host response'
   assert.equal(validateAgainstSchema(diffTool.inputSchema, { number: 50 }).length, 0);
   assert.equal(validateAgainstSchema(diffTool.inputSchema, { number: '50' }).length, 1);
   assert.equal(validateAgainstSchema(dashboardTool.inputSchema, {}).length, 0);
+  assert.equal(validateAgainstSchema(dashboardTool.inputSchema, { includeActivity: true }).length, 0);
+  assert.equal(validateAgainstSchema(dashboardTool.inputSchema, { includeActivity: 'true' }).length, 1);
   assert.equal(validateAgainstSchema(dashboardTool.inputSchema, { base: 'other' }).length, 1);
 });
 

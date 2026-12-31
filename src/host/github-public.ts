@@ -1,6 +1,7 @@
 import { PATCH_PREVIEW_BYTES } from '../shared/diff-preview.ts';
 import { err, ok, type Outcome } from '../shared/outcome.ts';
 import { hostError, type HostError } from './errors.ts';
+import { pullActivityQuery, readPullRequestActivity } from './github-activity.ts';
 import type { PrDashboardData, PrDiffData, PullRequestOverview } from './types.ts';
 
 const JSON_MEDIA_TYPE = 'application/vnd.github+json';
@@ -98,14 +99,18 @@ export function createPublicGitHubReader(request: typeof fetch = fetch) {
   }
 
   return {
-    async dashboard(repository: URL, base: string, signal: AbortSignal): Promise<Outcome<PrDashboardData, HostError>> {
-      const [open, merged] = await Promise.all([
+    async dashboard(repository: URL, base: string, signal: AbortSignal, activityAt?: string): Promise<Outcome<PrDashboardData, HostError>> {
+      const [open, merged, activity] = await Promise.all([
         latest(repository, base, 'open', signal),
         latest(repository, base, 'closed', signal),
+        activityAt === undefined ? undefined : readPullRequestActivity(activityAt, async (page) => {
+          const response = await get(new URL(`pulls?${pullActivityQuery(base, page)}`, repository), signal);
+          return response.ok ? response.value.json().catch(() => null) : null;
+        }, signal),
       ]);
       if (!open.ok) return open;
       if (!merged.ok) return merged;
-      return ok({ base, open: open.value, merged: merged.value });
+      return ok({ base, open: open.value, merged: merged.value, ...(activity === undefined ? {} : { activity }) });
     },
 
     async diff(repository: URL, number: number, signal: AbortSignal): Promise<Outcome<PrDiffData, HostError>> {

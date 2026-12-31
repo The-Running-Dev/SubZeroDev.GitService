@@ -11,6 +11,7 @@ import {
   type DeclarationListRow,
   type DiffPreview,
 } from './api.ts';
+import { ActivityCalendar, calendarDate, commitAuthor, PullRequestActivity } from './RepositoryActivityCharts.tsx';
 import './repository-dashboard.css';
 
 type Read<T> =
@@ -30,6 +31,24 @@ const NUMBER = new Intl.NumberFormat();
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ACTIVITY_DAYS = 14;
 const EMPTY_INPUT = '{}';
+const PR_ACTIVITY_INPUT = JSON.stringify({ includeActivity: true });
+const CHARTS = [
+  { id: 'calendar', label: 'Activity calendar' },
+  { id: 'pull-requests', label: 'Pull request activity' },
+  { id: 'commits', label: 'Commit activity' },
+] as const;
+
+type ChartId = (typeof CHARTS)[number]['id'];
+
+function loadCharts(storageKey: string): readonly ChartId[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as unknown;
+    if (Array.isArray(saved)) return CHARTS.filter((chart) => saved.includes(chart.id)).map((chart) => chart.id);
+  } catch {
+    // Keep the dashboard usable when browser storage is blocked.
+  }
+  return CHARTS.map((chart) => chart.id);
+}
 
 function useRead<T>(source: DashboardSource, tool: string, input: string | null): Read<T> {
   const { id, revision, onSignedOut } = source;
@@ -164,12 +183,21 @@ function CommitDetail({ source, commit, latest }: {
   );
 }
 
-function History({ source }: { readonly source: DashboardSource }) {
+function History({ source, charts }: { readonly source: DashboardSource; readonly charts: readonly ChartId[] }) {
   const history = useRead<DashboardHistory>(source, 'git_log', EMPTY_INPUT);
   const [selected, setSelected] = useState<string | null>(null);
+  const [day, setDay] = useState<string | null>(null);
+  const [author, setAuthor] = useState('');
+  const showCalendar = charts.includes('calendar');
+  const activeDay = showCalendar ? day : null;
+  const activeAuthor = showCalendar ? author : '';
+  const filtered = activeDay !== null || activeAuthor !== '';
   const commits = history.state === 'ready' ? history.data.commits : [];
   const latest = commits[0];
-  const shown = commits.find((commit) => commit.sha === selected) ?? latest;
+  const visible = commits.filter((commit) => (!activeDay || commit.authorDate.startsWith(activeDay)) &&
+    (!activeAuthor || commitAuthor(commit) === activeAuthor));
+  const shown = visible.find((commit) => commit.sha === selected) ?? visible[0];
+  const detail = shown && <CommitDetail key={shown.sha} source={source} commit={shown} latest={!filtered && shown.sha === latest?.sha} />;
   useEffect(() => {
     if (selected !== null) document.getElementById('repo-selected-commit')?.focus();
   }, [selected]);
@@ -181,15 +209,22 @@ function History({ source }: { readonly source: DashboardSource }) {
       </header>
       <ReadStatus read={history} loading="Loading repository history…" />
       {history.state === 'ready' && !latest && <p>No commits found on this ref.</p>}
-      {shown && <CommitDetail key={shown.sha} source={source} commit={shown} latest={shown.sha === latest?.sha} />}
-      {history.state === 'ready' && <CommitActivity commits={commits} />}
-      {shown && commits.length > 1 && (
+      {history.state === 'ready' && showCalendar && <ActivityCalendar commits={commits} author={activeAuthor} day={activeDay}
+        onAuthor={(value) => { setAuthor(value); setDay(null); setSelected(null); }}
+        onDay={(value) => { setDay(value); setSelected(null); }} />}
+      {!filtered && detail}
+      {history.state === 'ready' && charts.includes('commits') && <CommitActivity commits={commits} />}
+      {history.state === 'ready' && (filtered || visible.length > 1) && (
         <div className="repo-dashboard__card">
-          <h3>Recent commits</h3>
+          <div className="repo-dashboard__chart-caption">
+            <h3>{activeDay ? calendarDate(activeDay) : filtered ? 'Commits by selected author' : 'Recent commits'}</h3>
+            {filtered && <button type="button" onClick={() => { setDay(null); setAuthor(''); setSelected(null); }}>Clear filters</button>}
+          </div>
+          {!visible.length && <p>No loaded commits match these filters.</p>}
           <ul className="repo-dashboard__commits">
-            {commits.map((commit) => (
+            {visible.map((commit) => (
               <li key={commit.sha}>
-                <button type="button" aria-pressed={commit.sha === shown.sha} onClick={() => setSelected(commit.sha)}>
+                <button type="button" aria-pressed={commit.sha === shown?.sha} onClick={() => setSelected(commit.sha)}>
                   <code>{commit.sha.slice(0, 8)}</code>
                   <span>{commit.subject || 'Commit without a subject'}</span>
                   <DateTime at={commit.authorDate} />
@@ -199,6 +234,7 @@ function History({ source }: { readonly source: DashboardSource }) {
           </ul>
         </div>
       )}
+      {filtered && detail}
     </section>
   );
 }
@@ -232,8 +268,12 @@ function PullRequestCard({ source, title, pr, state }: {
   );
 }
 
-function PullRequests({ source, available }: { readonly source: DashboardSource; readonly available: boolean }) {
-  const overview = useRead<DashboardPullRequests>(source, 'pr_dashboard', available ? EMPTY_INPUT : null);
+function PullRequests({ source, available, showActivity }: {
+  readonly source: DashboardSource;
+  readonly available: boolean;
+  readonly showActivity: boolean;
+}) {
+  const overview = useRead<DashboardPullRequests>(source, 'pr_dashboard', available ? (showActivity ? PR_ACTIVITY_INPUT : EMPTY_INPUT) : null);
   return (
     <section className="repo-dashboard__section" aria-labelledby="repo-pull-requests">
       <header className="repo-dashboard__section-header">
@@ -244,6 +284,7 @@ function PullRequests({ source, available }: { readonly source: DashboardSource;
       {available && <ReadStatus read={overview} loading="Loading pull requests…" />}
       {overview.state === 'ready' && (
         <>
+          {showActivity && <PullRequestActivity activity={overview.data.activity} />}
           <PullRequestCard key={`merged-${overview.data.merged?.number}`} source={source} title="Latest merged PR" state="Merged" pr={overview.data.merged} />
           <PullRequestCard key={`open-${overview.data.open?.number}`} source={source} title="Latest open PR" state="Opened" pr={overview.data.open} />
         </>
@@ -259,7 +300,21 @@ export function RepositoryDashboard({ row, onBack, onSignedOut }: {
 }) {
   const [revision, setRevision] = useState(0);
   const { id, host, effectiveGrant } = row.declaration;
+  const storageKey = `gitservice:dashboard-charts:${encodeURIComponent(id)}`;
+  const [charts, setCharts] = useState(() => loadCharts(storageKey));
+  const [storageFailed, setStorageFailed] = useState(false);
+  const prAvailable = host === 'github' && effectiveGrant.includes('host.pr.read');
   const source = { id, revision, onSignedOut };
+  function chooseChart(chart: ChartId, show: boolean) {
+    const next = show ? [...charts, chart] : charts.filter((choice) => choice !== chart);
+    setCharts(next);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+      setStorageFailed(false);
+    } catch {
+      setStorageFailed(true);
+    }
+  }
   return (
     <main className="repo-dashboard">
       <header className="repo-dashboard__header">
@@ -267,11 +322,26 @@ export function RepositoryDashboard({ row, onBack, onSignedOut }: {
           <button type="button" onClick={onBack}>Back to repositories</button>
           <h1>{id}</h1>
         </div>
-        <button type="button" onClick={() => setRevision((value) => value + 1)}>Reload dashboard</button>
+        <div className="repo-dashboard__actions">
+          <details className="repo-dashboard__chart-menu">
+            <summary>Add chart</summary>
+            <div className="repo-dashboard__chart-options">
+              {CHARTS.filter((chart) => prAvailable || chart.id !== 'pull-requests').map((chart) => (
+                <label key={chart.id}>
+                  <input type="checkbox" checked={charts.includes(chart.id)}
+                    onChange={(event) => chooseChart(chart.id, event.target.checked)} />
+                  {chart.label}
+                </label>
+              ))}
+              {storageFailed && <p role="status">Chart choices could not be saved in this browser.</p>}
+            </div>
+          </details>
+          <button type="button" onClick={() => setRevision((value) => value + 1)}>Reload dashboard</button>
+        </div>
       </header>
       <div className="repo-dashboard__columns">
-        <History source={source} />
-        <PullRequests source={source} available={host === 'github' && effectiveGrant.includes('host.pr.read')} />
+        <History source={source} charts={charts} />
+        <PullRequests source={source} available={prAvailable} showActivity={charts.includes('pull-requests')} />
       </div>
     </main>
   );

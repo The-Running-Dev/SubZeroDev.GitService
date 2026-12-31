@@ -107,6 +107,7 @@ export interface DashboardToolResult<T> {
 export interface DashboardCommit {
   readonly sha: string;
   readonly authorName: string;
+  readonly authorEmail: string;
   readonly authorDate: string;
   readonly subject: string;
 }
@@ -138,10 +139,16 @@ export interface DashboardPullRequest extends ChangeTotals {
   readonly at: string;
 }
 
+export interface DashboardPrActivity {
+  readonly weeks: readonly { readonly start: string; readonly opened: number; readonly merged: number }[];
+  readonly medianMergeHours: number | null;
+}
+
 export interface DashboardPullRequests {
   readonly base: string;
   readonly merged: DashboardPullRequest | null;
   readonly open: DashboardPullRequest | null;
+  readonly activity?: DashboardPrActivity | null;
 }
 
 export interface OAuthClientRecord {

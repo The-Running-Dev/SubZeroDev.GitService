@@ -58,7 +58,7 @@
   background: #253952;
 }
 
-.repo-dashboard :is(button, a, pre):focus-visible {
+.repo-dashboard :is(button, a, pre, summary, select, input):focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 3px;
 }
@@ -67,6 +67,62 @@
 .repo-dashboard__columns {
   max-width: 1340px;
   margin-inline: auto;
+}
+
+.repo-dashboard__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.repo-dashboard__chart-menu {
+  position: relative;
+}
+
+.repo-dashboard__chart-menu summary {
+  padding: 7px 12px;
+  color: var(--ink);
+  background: #1b2a3d;
+  border: 1px solid #3c526a;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.repo-dashboard__chart-menu summary:hover,
+.repo-dashboard__chart-menu[open] summary {
+  background: #253952;
+}
+
+.repo-dashboard__chart-options {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 6px);
+  inset-inline-start: 0;
+  min-width: 13rem;
+  padding: 8px;
+  border: 1px solid #3c526a;
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px #080f18b3;
+}
+
+.repo-dashboard__chart-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.repo-dashboard__chart-options label:hover {
+  background: #253952;
+}
+
+.repo-dashboard__chart-options input {
+  margin: 0;
+  accent-color: var(--link);
 }
 
 .repo-dashboard__header {
@@ -198,6 +254,137 @@
 .repo-dashboard__chart-range {
   justify-self: end;
 }
+
+.repo-dashboard__chart-caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 8px 16px;
+}
+
+.repo-dashboard__author {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: .8rem;
+}
+
+.repo-dashboard__author select {
+  max-width: 100%;
+  padding: 5px 8px;
+  font: inherit;
+  color: var(--ink);
+  background: #1b2a3d;
+  border: 1px solid #3c526a;
+  border-radius: 6px;
+  color-scheme: dark;
+  text-overflow: ellipsis;
+}
+
+.repo-dashboard__calendar {
+  display: grid;
+  grid-template: repeat(7, auto) / max-content repeat(13, minmax(0, 1fr));
+  grid-auto-flow: column;
+  align-items: center;
+  gap: clamp(2px, .7vw, 6px);
+  width: 100%;
+  max-width: 31rem;
+  margin-block: 4px;
+}
+
+.repo-dashboard__weekday {
+  padding-inline-end: 4px;
+  color: var(--muted);
+  font-size: .7rem;
+}
+
+.repo-dashboard__calendar .repo-dashboard__day {
+  box-sizing: border-box;
+  width: 100%;
+  aspect-ratio: 1.15;
+  min-height: 15px;
+  padding: 0;
+  border: 1px solid #2a384a;
+  border-radius: 4px;
+  background: #1d2b3c;
+}
+
+.repo-dashboard__calendar .repo-dashboard__day[data-future='true'] { visibility: hidden; }
+.repo-dashboard__calendar .repo-dashboard__day[data-level='1'] { background: #27604e; }
+.repo-dashboard__calendar .repo-dashboard__day[data-level='2'] { background: #338866; }
+.repo-dashboard__calendar .repo-dashboard__day[data-level='3'] { background: #4ab483; }
+.repo-dashboard__calendar .repo-dashboard__day[data-level='4'] { background: var(--green); }
+.repo-dashboard__calendar button.repo-dashboard__day:hover,
+.repo-dashboard__calendar .repo-dashboard__day[aria-pressed='true'] { border-color: var(--ink); }
+.repo-dashboard__calendar .repo-dashboard__day[aria-pressed='true'] { box-shadow: 0 0 0 1px var(--ink); }
+
+.repo-dashboard__pr-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  margin-block: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.repo-dashboard__pr-metrics dt { color: var(--muted); font-size: .8rem; }
+.repo-dashboard__pr-metrics dd { font-size: 1.25rem; font-weight: 650; }
+.repo-dashboard__pr-key::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 5px;
+  border-radius: 2px;
+}
+
+.repo-dashboard__pr-key[data-series='opened']::before,
+.repo-dashboard__pr-bars [data-series='opened'] { background: #76aef7; }
+.repo-dashboard__pr-key[data-series='merged']::before,
+.repo-dashboard__pr-bars [data-series='merged'] { background: var(--green); }
+
+.repo-dashboard__pr-chart {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.repo-dashboard__pr-chart li {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: .74rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.repo-dashboard__pr-bars,
+.repo-dashboard__pr-counts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 4px;
+  width: 64%;
+  min-width: 2rem;
+}
+
+.repo-dashboard__pr-bars {
+  height: 76px;
+  grid-template-rows: minmax(0, 1fr);
+  border-bottom: 1px solid var(--border);
+}
+
+.repo-dashboard__pr-bars span { border-radius: 3px 3px 0 0; }
+.repo-dashboard__pr-counts span:first-child { color: var(--link); }
+.repo-dashboard__pr-counts span:last-child { color: var(--green); }
 
 .repo-dashboard__commits {
   box-sizing: border-box;

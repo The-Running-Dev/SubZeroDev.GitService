@@ -21,6 +21,7 @@ import type {
   PrCommentsData,
   PrCommentsInput,
   PrDashboardData,
+  PrDashboardInput,
   PrDiffData,
   PrEnableAutoMergeData,
   PrEnableAutoMergeInput,
@@ -37,7 +38,7 @@ export interface HostOperations {
   readonly createPullRequest: DomainOperation<CreatePullRequestInput, PrOpenData>;
   readonly readPullRequest: DomainOperation<PrStatusInput, PrStatusData>;
   readonly listPullRequests: DomainOperation<PrListInput, PrListData>;
-  readonly readPrDashboard: DomainOperation<Record<string, never>, PrDashboardData>;
+  readonly readPrDashboard: DomainOperation<PrDashboardInput, PrDashboardData>;
   readonly readPrDiff: DomainOperation<PrStatusInput, PrDiffData>;
   readonly readPullRequestComments: DomainOperation<PrCommentsInput, PrCommentsData>;
   readonly enableAutoMerge: DomainOperation<PrEnableAutoMergeInput, PrEnableAutoMergeData>;
@@ -377,10 +378,10 @@ export function createHostOperations(deps: HostOperationsDependencies): HostOper
       });
     },
 
-    async readPrDashboard(ctx): Promise<ToolResult<PrDashboardData>> {
+    async readPrDashboard(ctx, input): Promise<ToolResult<PrDashboardData>> {
       const startedAtMs = clock.monotonicMs();
       return withCredential(ctx, async () => {
-        const overview = await adapter.readPrDashboard(ctx);
+        const overview = await adapter.readPrDashboard(ctx, input.includeActivity);
         if (!overview.ok) return failWith(ctx, overview.error);
         return success('pull request overview', overview.value, diagnosticsFor(ctx, startedAtMs, clock));
       });

@@ -137,7 +137,23 @@ const PR_OVERVIEW_SCHEMA = {
 
 const PR_DASHBOARD_OUTPUT_SCHEMA = {
   type: 'object',
-  properties: { base: { type: 'string' }, merged: PR_OVERVIEW_SCHEMA, open: PR_OVERVIEW_SCHEMA },
+  properties: {
+    base: { type: 'string' }, merged: PR_OVERVIEW_SCHEMA, open: PR_OVERVIEW_SCHEMA,
+    activity: {
+      type: ['object', 'null'],
+      properties: {
+        weeks: {
+          type: 'array', items: {
+            type: 'object',
+            properties: { start: { type: 'string' }, opened: { type: 'number' }, merged: { type: 'number' } },
+            required: ['start', 'opened', 'merged'],
+          },
+        },
+        medianMergeHours: { type: ['number', 'null'] },
+      },
+      required: ['weeks', 'medianMergeHours'],
+    },
+  },
   required: ['base', 'merged', 'open'],
 } as unknown as JsonSchema;
 
@@ -793,7 +809,9 @@ export const PRODUCTION_TOOL_DECLARATIONS: readonly ToolDeclaration[] = [
   {
     name: toolName('pr_dashboard'),
     description: 'Reads the most recently merged and the most recently opened pull requests targeting the configured base branch, with GitHub’s change totals.',
-    inputSchema: EMPTY_INPUT_SCHEMA,
+    inputSchema: {
+      type: 'object', properties: { includeActivity: { type: 'boolean' } }, additionalProperties: false,
+    } as unknown as JsonSchema,
     outputSchema: PR_DASHBOARD_OUTPUT_SCHEMA,
     scopes: ['read'],
     capabilities: ['host.pr.read'],

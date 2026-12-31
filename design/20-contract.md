@@ -2030,6 +2030,11 @@ The dashboard uses host-reported totals for pull requests targeting the configur
 selects the most recently merged PR by merge time and the newest still-open PR by creation time.
 Unavailable GitHub access leaves the managed-clone history usable.
 
+`pr_dashboard` callers opt into activity. The activity window in `src/host/github-activity.ts`
+uses UTC and counts openings and merges separately for the configured base branch. Time to merge
+measures opening to merge for PRs merged within the window, including PRs opened earlier. An
+incomplete upstream read yields unavailable activity and preserves the latest PR overview.
+
 `pr_enable_auto_merge` is the initial registry's only schedulable production operation. It carries
 the prior art's unattended auto-merge capability through the generic one-operation scheduler while
 leaving bare git mutations and scheduler-management operations unavailable to recursive scheduling.
