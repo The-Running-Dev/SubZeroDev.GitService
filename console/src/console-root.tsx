@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import type { ReactElement } from 'react';
 import { App } from './App.tsx';
 import type { ConsoleViewRegistration } from './view-registry.ts';
+import './console.css';
 
 /**
  * The package's published build entry (`20-contract.md` § U7, resolved by
@@ -12,7 +13,10 @@ import type { ConsoleViewRegistration } from './view-registry.ts';
 export function createConsole(views: readonly ConsoleViewRegistration[] = []): ReactElement {
   return (
     <StrictMode>
-      <App views={views} />
+      <div className="git-console">
+        <header className="console-brand">GitService</header>
+        <App views={views} />
+      </div>
     </StrictMode>
   );
 }

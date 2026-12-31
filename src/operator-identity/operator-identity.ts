@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -213,6 +214,7 @@ const MAX_PENDING_OIDC_STATES = 500;
 
 interface PendingOidcState {
   readonly expiresAt: number;
+  readonly codeVerifier: string;
   /** Cached from the `beginOidc` call that created this entry, so `completeOidc` doesn't re-fetch the same discovery document moments later. */
   readonly discovery: OidcDiscoveryDocument;
 }
@@ -568,7 +570,9 @@ export function createOperatorIdentity(deps: OperatorIdentityDependencies): Oper
       }
 
       const state = crypto.randomUUID();
-      pendingOidcStates.set(state, { expiresAt: now + OIDC_PENDING_STATE_TTL_MS, discovery });
+      const codeVerifier = randomBytes(32).toString('base64url');
+      const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+      pendingOidcStates.set(state, { expiresAt: now + OIDC_PENDING_STATE_TTL_MS, discovery, codeVerifier });
 
       const authorizeUrl = new URL(discovery.authorizationEndpoint);
       authorizeUrl.searchParams.set('response_type', 'code');
@@ -576,6 +580,8 @@ export function createOperatorIdentity(deps: OperatorIdentityDependencies): Oper
       authorizeUrl.searchParams.set('redirect_uri', oidcRedirectUri);
       authorizeUrl.searchParams.set('scope', 'openid');
       authorizeUrl.searchParams.set('state', state);
+      authorizeUrl.searchParams.set('code_challenge', codeChallenge);
+      authorizeUrl.searchParams.set('code_challenge_method', 'S256');
 
       return ok({ authorizeUrl: authorizeUrl.toString() as HttpsUrl, state });
     },
@@ -597,6 +603,7 @@ export function createOperatorIdentity(deps: OperatorIdentityDependencies): Oper
         redirectUri: oidcRedirectUri,
         clientId: oidcClientId,
         clientSecret: oidcClientSecret,
+        codeVerifier: pending.codeVerifier,
       });
       if (!idToken) {
         return err(operatorIdentityError({ code: 'oidc-unavailable', reason: 'token-exchange' }, 'the authorization code could not be exchanged for a token'));

@@ -491,6 +491,18 @@ test('S31.2 — OIDC against a real issuer authenticates the operator and establ
       const { code, state } = await driveOidcAuthorize(begin.value.authorizeUrl, SUBJECT);
       assert.equal(state, begin.value.state, 'the state round-trips through the issuer unchanged');
 
+      const missingVerifier = await fetch(`${fixture.issuerUrl}/token`, {
+        method: 'POST',
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          client_id: fixture.clientId,
+          client_secret: fixture.clientSecret,
+          redirect_uri: OIDC_REDIRECT_URI,
+          code,
+        }),
+      });
+      assert.equal(missingVerifier.status, 400, 'the issuer refuses to exchange the code without its verifier');
+
       const session = await rig.identity.completeOidc(code, state);
       assert.equal(session.ok, true);
       if (!session.ok) return;

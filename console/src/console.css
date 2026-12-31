@@ -1,0 +1,252 @@
+.git-console {
+  --console-bg: #0e1621;
+  --console-panel: #151f2c;
+  --console-border: #2a384a;
+  --console-ink: #e7edf4;
+  --console-muted: #a7b5c5;
+  --console-accent: #a7cffc;
+  min-height: 100vh;
+  background: var(--console-bg);
+  color: var(--console-ink);
+  font: 15px/1.5 system-ui, sans-serif;
+  color-scheme: dark;
+}
+
+body:has(> #root > .git-console) {
+  margin: 0;
+  background: #0e1621;
+}
+
+.console-brand {
+  padding: 14px clamp(18px, 4vw, 52px);
+  border-bottom: 1px solid var(--console-border);
+  background: var(--console-panel);
+  font-weight: 700;
+  letter-spacing: -.025em;
+}
+
+.git-console :is(button, input) {
+  font: inherit;
+}
+
+.git-console :is(button, .console-primary) {
+  padding: .5rem .85rem;
+  border: 1px solid #3c526a;
+  border-radius: 7px;
+  background: #1b2a3d;
+  color: var(--console-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.git-console :is(button, .console-primary):hover {
+  background: #253952;
+}
+
+.git-console button:disabled {
+  cursor: wait;
+  opacity: .7;
+}
+
+.git-console :is(a, button, input):focus-visible {
+  outline: 2px solid var(--console-accent);
+  outline-offset: 3px;
+}
+
+.git-console a {
+  color: var(--console-accent);
+}
+
+.console-sign-in {
+  display: grid;
+  justify-items: center;
+  padding: clamp(24px, 7vh, 80px) 16px;
+}
+
+.console-sign-in__card {
+  box-sizing: border-box;
+  width: min(100%, 28rem);
+  padding: clamp(20px, 5vw, 32px);
+  border: 1px solid var(--console-border);
+  border-radius: 14px;
+  background: var(--console-panel);
+  box-shadow: 0 16px 42px #050b154d;
+}
+
+.console-sign-in h1,
+.console-page h1 {
+  margin: 0 0 20px;
+  font-size: clamp(1.75rem, 3.5vw, 2.45rem);
+  line-height: 1.15;
+  letter-spacing: -.04em;
+}
+
+.console-sign-in h2 {
+  margin: 24px 0 10px;
+  padding-top: 20px;
+  border-top: 1px solid var(--console-border);
+  font-size: .9rem;
+  color: var(--console-muted);
+}
+
+.git-console .console-primary {
+  display: block;
+  padding: .65rem .85rem;
+  border-color: transparent;
+  background: var(--console-accent);
+  color: #0a233c;
+  text-align: center;
+  text-decoration: none;
+}
+
+.git-console .console-primary:hover {
+  background: #c3dfff;
+}
+
+.console-sign-in__methods {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 18px;
+  border: 1px solid var(--console-border);
+  border-radius: 9px;
+  background: var(--console-bg);
+}
+
+.console-sign-in__methods button {
+  padding: .45rem .2rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--console-muted);
+  font-size: .79rem;
+}
+
+.console-sign-in__methods button[aria-pressed="true"] {
+  border-color: #3c526a;
+  background: #253952;
+  color: var(--console-ink);
+}
+
+.console-sign-in fieldset {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.console-sign-in label {
+  display: grid;
+  gap: 5px;
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.console-sign-in input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid #43536a;
+  border-radius: 7px;
+  background: var(--console-bg);
+  color: var(--console-ink);
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.console-sign-in input::placeholder {
+  color: var(--console-muted);
+}
+
+.console-error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #8e505b;
+  border-radius: 7px;
+  background: #322129;
+  color: #ffd3d8;
+}
+
+.console-page {
+  box-sizing: border-box;
+  max-width: 1444px;
+  margin-inline: auto;
+  padding: clamp(18px, 4vw, 52px);
+}
+
+.console-page__header,
+.console-page__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.console-page__header {
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.console-page__header h1 {
+  margin: 0;
+}
+
+.console-repositories__table {
+  overflow: auto;
+  border: 1px solid var(--console-border);
+  border-radius: 10px;
+}
+
+.console-repositories table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.console-repositories :is(th, td) {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--console-border);
+  white-space: nowrap;
+}
+
+.console-repositories th {
+  color: var(--console-muted);
+  background: var(--console-panel);
+  font-size: .875rem;
+}
+
+.console-repositories tbody tr:last-child td {
+  border: 0;
+}
+
+.console-repositories tbody tr {
+  cursor: pointer;
+}
+
+.console-repositories tr[data-selected="true"] {
+  background: #1b2a3d;
+}
+
+.console-repositories__empty {
+  padding: 24px;
+  border: 1px solid var(--console-border);
+  border-radius: 10px;
+  background: var(--console-panel);
+}
+
+.console-repositories__empty :is(h2, p) {
+  margin: 0;
+}
+
+.console-repositories__empty h2 {
+  font-size: 1rem;
+}
+
+.console-repositories__empty p {
+  margin-top: 4px;
+  color: var(--console-muted);
+}

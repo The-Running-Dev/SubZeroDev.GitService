@@ -53,18 +53,26 @@ async function resolveInitialScreen(): Promise<Screen> {
 
 export function App({ views = [] }: AppProps) {
   const [screen, setScreen] = useState<Screen>('loading');
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    resolveInitialScreen().then((next) => {
-      if (!cancelled) setScreen(next);
-    });
+    resolveInitialScreen().then(
+      (next) => { if (!cancelled) setScreen(next); },
+      () => { if (!cancelled) setLoadFailed(true); },
+    );
     return () => {
       cancelled = true;
     };
   }, []);
 
-  if (screen === 'loading') return <p>Loading…</p>;
+  if (loadFailed) return (
+    <main className="console-page">
+      <h1>Could not load GitService</h1>
+      <button type="button" onClick={() => window.location.reload()}>Reload console</button>
+    </main>
+  );
+  if (screen === 'loading') return <p className="console-page" role="status">Loading…</p>;
   if (screen === 'enrol') return <Enrol onEnrolled={() => setScreen('login')} />;
   if (screen === 'login') {
     return <Login onSignedIn={(session) => setScreen(session.totpReenrolRequired ? 'totp-reenrol' : 'landing')} />;
