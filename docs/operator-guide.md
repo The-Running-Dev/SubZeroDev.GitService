@@ -68,6 +68,10 @@ API yourself. No restart, no rebuild:
    `<CREDENTIAL_MOUNT_ROOT>/_allowed-hosts.json` (`{ "<ref>": ["github.com"] }`, `20-contract.md`
    § L1 — credentials); a reference absent from it reaches no host, and the first remote operation
    fails with `host-not-permitted`. `scripts/deploy.ts` writes this file from its config.
+   For a public GitHub repository, the HTTP API also accepts `"credentialRef": null`.
+   With an HTTPS clone URL on `github.com` and the read grants `repo.read` and
+   `host.pr.read`, the dashboard can clone the public history and read the pull request
+   overview and diffs through GitHub's unauthenticated REST API.
 3. The clone happens on first use, not at declare time — the declaration exists and appears in
    `tools/list` for any session whose grant intersects its capabilities immediately, while the
    instance keeps serving every other repository unaffected.

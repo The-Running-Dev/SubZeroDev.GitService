@@ -153,7 +153,7 @@ test('ensure() clones on first use, and describe() then reports ready', async ()
 test('ensure() resolves and passes the declaration credential to the initial clone (issue #178)', async () => {
   await withMigratedVolume(async (volume) => {
     const remote = createBareGitRemote();
-    const declaration = { ...fixtureDeclaration('repo-credentialed', remote), credentialRef: 'ref-178' as Declaration['credentialRef'] };
+    const declaration = { ...fixtureDeclaration('repo-credentialed', remote), credentialRef: 'ref-178' as NonNullable<Declaration['credentialRef']> };
     const real = createExec({ volumeRoot: volume });
     let cloneCredential: CredentialBinding | null = null;
     const exec: Exec = {

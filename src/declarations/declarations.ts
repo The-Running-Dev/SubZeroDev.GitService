@@ -159,7 +159,8 @@ function toDeclaration(row: DeclarationRow): Declaration {
     generation: row.generation as Generation,
     cloneUrl: row.clone_url as CloneUrl,
     host: row.host as Declaration['host'],
-    credentialRef: row.credential_ref as CredentialRef,
+    // The existing NOT NULL column stores an empty string for anonymous reads.
+    credentialRef: row.credential_ref === '' ? null : row.credential_ref as CredentialRef,
     capabilityGrant: new Set(JSON.parse(row.capability_grant) as CapabilityName[]) as unknown as DeclarationGrant,
     writablePathPrefixes: JSON.parse(row.writable_path_prefixes) as PathPrefix[],
     pinned: row.pinned === 1,
@@ -488,7 +489,7 @@ export function createDeclarations(deps: DeclarationsDependencies): Declarations
             nextGeneration,
             input.cloneUrl,
             input.host,
-            input.credentialRef,
+            input.credentialRef ?? '',
             JSON.stringify(input.capabilityGrant),
             JSON.stringify(input.writablePathPrefixes),
             input.pinned ? 1 : 0,
@@ -588,7 +589,7 @@ export function createDeclarations(deps: DeclarationsDependencies): Declarations
                git_user_name = ?, git_user_email = ?, updated_at = ?
              WHERE id = ? AND generation = ?`,
             nextCloneUrl,
-            patch.credentialRef ?? existing.credentialRef,
+            patch.credentialRef ?? existing.credentialRef ?? '',
             JSON.stringify(nextCapabilityGrant),
             JSON.stringify(patch.writablePathPrefixes ?? existing.writablePathPrefixes),
             (patch.pinned ?? existing.pinned) ? 1 : 0,

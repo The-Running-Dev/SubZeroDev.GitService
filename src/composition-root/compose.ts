@@ -28,6 +28,7 @@ import { ok, err } from '../shared/outcome.ts';
 import { DISK_WATERMARKS_DEFAULT, NO_VOLUME_USAGE, type DiskWatermarks } from '../store/volume-usage.ts';
 import type { MaintenanceReason } from '../shared/retention.ts';
 import { createGitHubAdapter } from '../host/github-adapter.ts';
+import { publicGitHubRepositoryUrl } from '../host/github-public.ts';
 import { createHostOperations } from '../host/host-operations.ts';
 import { PR_ENABLE_AUTO_MERGE_RECOVERY, PR_OPEN_RECOVERY } from '../host/recovery-descriptors.ts';
 import type { EnvVarName, OperationId } from '../shared/brands.ts';
@@ -585,6 +586,10 @@ export async function composeAndStart(options: ComposeOptions = {}): Promise<voi
     // contact, so a failure there is not a host failure, and `HostError` has
     // no variant that could carry an authorization denial honestly.
     credentialFor: (ctx) => hostCredentialBindings.get(ctx.operationId) ?? null,
+    publicRepositoryFor: async (ctx) => {
+      const repo = ctx.declarationId === null ? null : await declarations.get(ctx.declarationId);
+      return repo?.host === 'github' && repo.credentialRef === null ? publicGitHubRepositoryUrl(repo.cloneUrl) : null;
+    },
     // The declaration's base, passed explicitly to `gh pr create`. Without it
     // the host picks its own default branch, which is the one branch the
     // declaration never authorised.
