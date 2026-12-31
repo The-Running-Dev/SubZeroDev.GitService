@@ -170,7 +170,9 @@ export function parseDeclareInput(body: Record<string, unknown>): { readonly ok:
   if (rawCloneUrl === null) findings.push('cloneUrl: must be a string');
 
   const credentialResult = typeof body.credentialRef === 'string' ? credentialRef(body.credentialRef) : null;
-  if (!credentialResult || !credentialResult.ok) findings.push(`credentialRef: ${typeof body.credentialRef === 'string' ? credentialResult?.error.rule : 'must be a string'}`);
+  if (body.credentialRef !== null && !credentialResult?.ok) {
+    findings.push(`credentialRef: ${credentialResult && !credentialResult.ok ? credentialResult.error.rule : 'must be a string or null'}`);
+  }
 
   const rawGrant = Array.isArray(body.capabilityGrant) ? body.capabilityGrant : [];
   if (!rawGrant.every((c) => typeof c === 'string')) findings.push('capabilityGrant: every entry must be a string');
@@ -194,7 +196,7 @@ export function parseDeclareInput(body: Record<string, unknown>): { readonly ok:
     }
   }
 
-  if (findings.length > 0 || !idResult?.ok || !credentialResult?.ok || rawCloneUrl === null || host === null || gitUserName === null || gitUserEmail === null) {
+  if (findings.length > 0 || !idResult?.ok || rawCloneUrl === null || host === null || gitUserName === null || gitUserEmail === null) {
     return { ok: false, findings };
   }
 
@@ -210,7 +212,7 @@ export function parseDeclareInput(body: Record<string, unknown>): { readonly ok:
       id: idResult.value,
       cloneUrl: rawCloneUrl as DeclareInput['cloneUrl'],
       host,
-      credentialRef: credentialResult.value,
+      credentialRef: credentialResult?.ok ? credentialResult.value : null,
       capabilityGrant: rawGrant as readonly DeclarationScopedCapability[],
       writablePathPrefixes: prefixResults.map((r) => (r as { readonly ok: true; readonly value: DeclareInput['writablePathPrefixes'][number] }).value),
       pinned: body.pinned === true,

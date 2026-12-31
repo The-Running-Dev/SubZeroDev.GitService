@@ -7,6 +7,7 @@ import type { CredentialBinding, Exec, ExecResult } from '../exec/exec.ts';
 import { ok, err, type Outcome } from '../shared/outcome.ts';
 import { diffPreview, PATCH_PREVIEW_BYTES } from '../shared/diff-preview.ts';
 import { hostError, type HostError } from './errors.ts';
+import { createPublicGitHubReader } from './github-public.ts';
 import type {
   CheckStatus,
   CreatePullRequestInput,
@@ -109,6 +110,8 @@ export interface GitHubAdapterDependencies {
    * base chosen silently.
    */
   readonly baseBranchFor?: (ctx: CallContext) => Promise<BranchName | null>;
+  /** Resolved only for an explicitly credential-free GitHub declaration. */
+  readonly publicRepositoryFor?: (ctx: CallContext) => Promise<URL | null>;
   /** Injectable so tests do not spend real seconds on backoff. */
   readonly sleep?: (ms: number) => Promise<void>;
   readonly requestBudget?: number;
@@ -279,6 +282,7 @@ function checkStatusFrom(record: Record<string, unknown>): CheckStatus | null {
 
 export function createGitHubAdapter(deps: GitHubAdapterDependencies): HostAdapter {
   const sleep = deps.sleep ?? realSleep;
+  const publicGitHub = createPublicGitHubReader();
   const budgetSize = deps.requestBudget ?? DEFAULT_REQUEST_BUDGET;
   const budgets = new Map<CredentialRef, BudgetState>();
 
@@ -513,6 +517,8 @@ export function createGitHubAdapter(deps: GitHubAdapterDependencies): HostAdapte
     async readPrDashboard(ctx): Promise<Outcome<PrDashboardData, HostError>> {
       const base = await deps.baseBranchFor?.(ctx);
       if (!base) return err(hostError({ code: 'not-found', resource: 'base branch' }, "could not resolve this declaration's base branch"));
+      const publicRepo = await deps.publicRepositoryFor?.(ctx);
+      if (publicRepo) return publicGitHub.dashboard(publicRepo, base, ctx.signal);
 
       const invalid = () => err(hostError({ code: 'server-error', status: 502, attempts: 1 }, 'GitHub returned an invalid pull request overview'));
       let open: PullRequestOverview | null = null;
@@ -564,6 +570,8 @@ export function createGitHubAdapter(deps: GitHubAdapterDependencies): HostAdapte
     },
 
     async readPrDiff(ctx, number): Promise<Outcome<PrDiffData, HostError>> {
+      const publicRepo = await deps.publicRepositoryFor?.(ctx);
+      if (publicRepo) return publicGitHub.diff(publicRepo, number, ctx.signal);
       const result = await gh(ctx, 'read', ['pr', 'diff', String(number), '--color', 'never'], PATCH_PREVIEW_BYTES);
       return result.ok ? ok({ patch: diffPreview(result.value) }) : err(result.error);
     },

@@ -19,6 +19,14 @@ const VALID_BASE: Record<string, unknown> = {
   identity: { gitUserName: 'fixture', gitUserEmail: 'fixture@example.com' },
 };
 
+test('parseDeclareInput requires an explicit null to opt in to anonymous reads', () => {
+  const anonymous = parseDeclareInput({ ...VALID_BASE, credentialRef: null });
+  assert.ok(anonymous.ok);
+  assert.equal(anonymous.value.credentialRef, null);
+  assert.equal(parseDeclareInput({ ...VALID_BASE, credentialRef: undefined }).ok, false);
+  assert.equal(parseDeclareInput({ ...VALID_BASE, credentialRef: '' }).ok, false);
+});
+
 test('parseDeclareInput accepts a well-formed fileWatcher', () => {
   const result = parseDeclareInput({ ...VALID_BASE, fileWatcher: { planTool: 'watch_plan', applyTool: 'watch_apply', autoMerge: true } });
   assert.equal(result.ok, true);

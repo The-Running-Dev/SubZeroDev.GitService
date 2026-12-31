@@ -34,7 +34,7 @@ export interface Declaration {
   readonly generation: Generation;
   readonly cloneUrl: CloneUrl;
   readonly host: HostKind;
-  readonly credentialRef: CredentialRef;
+  readonly credentialRef: CredentialRef | null;
   readonly capabilityGrant: DeclarationGrant;
   readonly writablePathPrefixes: readonly PathPrefix[];
   readonly pinned: boolean;
@@ -50,7 +50,7 @@ export interface DeclareInput {
   readonly id: DeclarationId;
   readonly cloneUrl: CloneUrl;
   readonly host: HostKind;
-  readonly credentialRef: CredentialRef;
+  readonly credentialRef: CredentialRef | null;
   readonly capabilityGrant: readonly DeclarationScopedCapability[];
   readonly writablePathPrefixes: readonly PathPrefix[];
   readonly pinned: boolean;
