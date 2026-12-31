@@ -68,9 +68,12 @@ test('S18.12/S18.13/S18.10/S18.2/S31.4/S31.5/S32.1/S32.2/S32.3/S32.4/S33.2/S33.3
   // --- Path 1: password + TOTP ---
   await page.getByTestId('login-subject').fill(E2E_SUBJECT);
   await page.getByTestId('login-password').fill(E2E_PASSWORD);
+  await page.getByTestId('login-totp').fill('12');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  expect(await page.getByTestId('login-totp').evaluate((input: HTMLInputElement) => input.validity.patternMismatch)).toBe(true);
   await page.getByTestId('login-totp').fill(currentTotpCode(totpSecret));
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByTestId('declaration-list')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No repositories connected' })).toBeVisible();
 
   // S18.10 — a bearer token on a cookie route, and a cookie on a bearer
   // route, are each refused. Demonstrated against the live session this
@@ -129,7 +132,7 @@ test('S18.12/S18.13/S18.10/S18.2/S31.4/S31.5/S32.1/S32.2/S32.3/S32.4/S33.2/S33.3
 
   await page.getByTestId('reenrol-totp').fill(currentTotpCode(newTotpSecret));
   await page.getByRole('button', { name: 'Confirm' }).click();
-  await expect(page.getByTestId('declaration-list')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No repositories connected' })).toBeVisible();
   await page.getByTestId('sign-out').click();
   await expect(page.getByTestId('login-subject')).toBeVisible();
 
@@ -147,7 +150,7 @@ test('S18.12/S18.13/S18.10/S18.2/S31.4/S31.5/S32.1/S32.2/S32.3/S32.4/S33.2/S33.3
   await page.getByTestId('login-password').fill(E2E_PASSWORD);
   await page.getByTestId('login-totp').fill(currentTotpCode(newTotpSecret));
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByTestId('declaration-list')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No repositories connected' })).toBeVisible();
   await page.getByTestId('sign-out').click();
   await expect(page.getByTestId('login-subject')).toBeVisible();
 
@@ -157,7 +160,7 @@ test('S18.12/S18.13/S18.10/S18.2/S31.4/S31.5/S32.1/S32.2/S32.3/S32.4/S33.2/S33.3
   await page.getByTestId('tab-break-glass').click();
   await page.getByTestId('break-glass-token').fill(breakGlassToken);
   await page.getByRole('button', { name: 'Sign in with break-glass token' }).click();
-  await expect(page.getByTestId('declaration-list')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No repositories connected' })).toBeVisible();
 
   // S18.2 — the landing view lists the declared repository with its clone
   // state, and selecting it survives a reload. Declared through the

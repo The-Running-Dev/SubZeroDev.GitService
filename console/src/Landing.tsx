@@ -38,7 +38,9 @@ export function Landing({ views, onSignedOut, onNavigateGrants, onNavigateAudit,
     const cancelledRef = { current: false };
     loadResource<readonly DeclarationListRow[]>('/declarations', cancelledRef, {
       onSuccess: setRows,
-      onError: () => setError('could not load declarations'),
+      onError: () => setError('Could not load repositories. Reload the page and try again.'),
+    }).catch(() => {
+      if (!cancelledRef.current) setError('Could not reach GitService. Reload the page and try again.');
     });
     return () => {
       cancelledRef.current = true;
@@ -55,58 +57,61 @@ export function Landing({ views, onSignedOut, onNavigateGrants, onNavigateAudit,
     onSignedOut();
   }
 
-  if (error) return <p role="alert">{error}</p>;
-  if (rows === null) return <p>Loading…</p>;
-
-  const selectedRow = selected ? (rows.find((row) => row.declaration.id === selected) ?? null) : null;
+  const selectedRow = rows?.find((row) => row.declaration.id === selected);
   const eligible = selectedRow ? eligibleViews(views, selectedRow.declaration.effectiveGrant) : [];
 
   return (
-    <main>
-      <h1>Repositories</h1>
-      <button type="button" data-testid="nav-grants" onClick={onNavigateGrants}>
-        Grants
-      </button>
-      <button type="button" data-testid="nav-audit" onClick={onNavigateAudit}>
-        Audit
-      </button>
-      <button type="button" data-testid="nav-health" onClick={onNavigateHealth}>
-        Health
-      </button>
-      <button type="button" data-testid="nav-parked-operations" onClick={onNavigateParkedOperations}>
-        Parked operations
-      </button>
-      <button type="button" data-testid="sign-out" onClick={signOut}>
-        Sign out
-      </button>
-      <table data-testid="declaration-list">
-        <thead>
-          <tr>
-            <th>Repository</th>
-            <th>State</th>
-            <th>Branch</th>
-            <th>Dirty</th>
-            <th>Last operation</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr
-              key={row.declaration.id}
-              data-testid={`declaration-row-${row.declaration.id}`}
-              data-selected={selected === row.declaration.id}
-              onClick={() => select(row.declaration.id)}
-            >
-              <td>{row.declaration.id}</td>
-              <td>{row.clone?.state ?? 'absent'}</td>
-              <td>{row.branch ?? '—'}</td>
-              <td>{row.dirty ? 'yes' : 'no'}</td>
-              <td>{row.clone?.lastOperationAt ?? 'never'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {selected && <p data-testid="selected-declaration">Selected: {selected}</p>}
+    <main className="console-page console-repositories">
+      <header className="console-page__header">
+        <h1>Repositories</h1>
+        <nav className="console-page__actions" aria-label="Console">
+          <button type="button" data-testid="nav-grants" onClick={onNavigateGrants}>Grants</button>
+          <button type="button" data-testid="nav-audit" onClick={onNavigateAudit}>Audit</button>
+          <button type="button" data-testid="nav-health" onClick={onNavigateHealth}>Health</button>
+          <button type="button" data-testid="nav-parked-operations" onClick={onNavigateParkedOperations}>Parked operations</button>
+          <button type="button" data-testid="sign-out" onClick={signOut}>Sign out</button>
+        </nav>
+      </header>
+      {error && <p className="console-error" role="alert">{error}</p>}
+      {!error && rows === null && <p role="status">Loading repositories…</p>}
+      {rows?.length === 0 && (
+        <section className="console-repositories__empty">
+          <h2>No repositories connected</h2>
+          <p>Register a repository with GitService to see its commits, diffs, and pull requests.</p>
+        </section>
+      )}
+      {rows && rows.length > 0 && (
+        <div className="console-repositories__table">
+          <table data-testid="declaration-list">
+            <thead>
+              <tr>
+                <th>Repository</th>
+                <th>State</th>
+                <th>Branch</th>
+                <th>Dirty</th>
+                <th>Last operation</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr
+                  key={row.declaration.id}
+                  data-testid={`declaration-row-${row.declaration.id}`}
+                  data-selected={selected === row.declaration.id}
+                  onClick={() => select(row.declaration.id)}
+                >
+                  <td><button type="button">{row.declaration.id}</button></td>
+                  <td>{row.clone?.state ?? 'absent'}</td>
+                  <td>{row.branch ?? '—'}</td>
+                  <td>{row.dirty ? 'yes' : 'no'}</td>
+                  <td>{row.clone?.lastOperationAt ?? 'never'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {selectedRow && <p data-testid="selected-declaration">Selected: {selectedRow.declaration.id}</p>}
       {selectedRow?.declaration.effectiveGrant.includes('repo.read') && (
         <button type="button" onClick={() => onNavigateDashboard(selectedRow)}>Dashboard</button>
       )}
